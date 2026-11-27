@@ -33,7 +33,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `gallery.cpp` | Galería (grilla y detalle), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
-| `wifi_server.cpp` | Modo AP + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. |
+| `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
 | `qr_render.cpp` | Pantalla de emparejamiento WiFi (credenciales en texto + QR `WIFI:`). |
 
 Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.

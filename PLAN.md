@@ -1,7 +1,7 @@
 # Plan de trabajo del fork (temporal)
 
 > Archivo de trabajo. Se borra cuando estén cerrados todos los puntos.
-> Estado: **nada aplicado todavía**. Solo relevamiento y propuestas.
+> Estado: puntos 1, 2, 3 (salvo 3c y el rediseño), 4, 5 y 7 implementados y compilando. **Falta la prueba en hardware.**
 > Orden de ejecución: 0 → 1 → 2 → … → 8 (el touch va al final).
 
 ---
@@ -28,7 +28,12 @@
 - [ ] FPS del viewfinder (overlay en pantalla): anotar el valor. Se espera menos que con el ST7789.
 - [ ] La SD se detecta (punto verde) con la pantalla conectada.
 - [ ] Sacar una foto, grabar un video corto, abrir la galería y reproducir el video.
-- [ ] Entrar a WiFi Transfer, escanear el QR y descargar un archivo desde el navegador.
+- [ ] Entrar a WiFi Transfer: la red `ESP32-Camera` aparece **abierta**, el QR conecta sin password y se puede descargar un archivo desde el navegador.
+- [ ] Portal → "WiFi settings": poner un password, reconectar con el password nuevo y verificar que la pantalla y el QR muestran los datos nuevos. Después, Settings → **Reset WiFi** → la red vuelve a `ESP32-Camera` abierta.
+- [ ] Hora: abrir el portal (el monitor serie muestra `[WIFI] Clock set from browser: …`), salir, sacar una foto y verificar con `exiftool` que `DateTimeOriginal` es la hora actual y que no hay `Artist`. Verificar que la fecha de modificación del archivo también es la actual.
+- [ ] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
+- [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
+- [ ] El arranque ya no muestra `github/barkinsarikartal`.
 - [ ] Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---
@@ -118,29 +123,29 @@ Estrategia acordada: **arrancar con las versiones más nuevas** y bajar solo si 
 ## 3. Credenciales WiFi
 **Qué son:** el SSID y el password de la **red propia que crea la cámara** (modo Access Point). Es la red a la que se conecta el celular o la PC para entrar al portal en `http://192.168.4.1`. Solo existe mientras estás en el menú "WiFi Transfer".
 
-### 3a. Nuevos valores por defecto
-- [ ] SSID: `ESP32-Camera`.
-- [x] Password: `esp32cam` (8 caracteres, todo en minúscula; cumple el mínimo de WPA2).
-- [ ] Quitar el password del comentario de `qr_render.cpp`.
+### 3a. Nuevos valores por defecto ✅ (2026-11-27)
+- [x] SSID: `ESP32-Camera`.
+- [x] Password: se cambió la decisión. La red **arranca abierta** (sin password) y el password se configura desde el portal. El QR usa `T:nopass` cuando es abierta.
+- [x] Quitar el password del comentario de `qr_render.cpp`.
 
-### 3b. Cambiar nombre y password desde el portal web
-Es factible. Propuesta:
-- [ ] Guardar el SSID y el password en NVS (memoria persistente). Los `#define` quedan solo como valores por defecto.
-- [ ] Nueva sección "Configuración WiFi" en el portal, más un endpoint (p. ej. `POST /api/wifi`) que valide: SSID de 1 a 32 caracteres, password de 8 a 63 (o vacío si se permite red abierta).
-- [ ] Al guardar, avisar que la red se reinicia con los datos nuevos: el celular se desconecta y hay que reconectarse.
-- [x] Aprobado: opción **"Reset WiFi"** en Settings del dispositivo, que vuelve al SSID y password por defecto.
+### 3b. Cambiar nombre y password desde el portal web ✅ (2026-11-27)
+- NVS: namespace `wifi`, claves `ssid` y `pass`. Endpoints `GET/POST /api/wifi` (el GET nunca devuelve el password). El AP se reinicia unos 1,5 s después de responder, desde una tarea propia.
+- [x] Guardar el SSID y el password en NVS (memoria persistente). Los `#define` quedan solo como valores por defecto.
+- [x] Nueva sección "Configuración WiFi" en el portal, más un endpoint (p. ej. `POST /api/wifi`) que valide: SSID de 1 a 32 caracteres, password de 8 a 63 (o vacío si se permite red abierta).
+- [x] Al guardar, avisar que la red se reinicia con los datos nuevos: el celular se desconecta y hay que reconectarse.
+- [x] Opción **"Reset WiFi"** en Settings del dispositivo, que vuelve al SSID y password por defecto.
 
 ### 3c. QR con nombre y password visibles
 - **Qué hace el QR:** codifica `WIFI:S:<ssid>;T:WPA;P:<password>;;`, el formato estándar que reconocen las cámaras de iOS y Android. Al escanearlo, el celular ofrece "Conectarse a la red" sin tipear nada. **Solo conecta a la red; no abre el portal.** Después hay que entrar a `http://192.168.4.1` a mano.
-- [ ] Idea opcional: un segundo QR (o alternar entre dos) con la URL `http://192.168.4.1`, para abrir el portal ya conectado.
+- [ ] (Pospuesto para el rediseño de la UI) Un segundo QR con la URL `http://192.168.4.1`: mostrar los dos a la vez o elegir con un botón.
 - **Ya se hace así hoy:** la pantalla de emparejamiento muestra a la izquierda el SSID, el password y la IP en texto, y a la derecha el QR.
-- [ ] Ajustarla para que lea las credenciales guardadas en NVS (hoy usa las constantes fijas).
+- [x] Ajustarla para que lea las credenciales guardadas en NVS. Escapa los caracteres especiales del URI y elige la versión del QR según el largo.
 - [ ] Rediseñarla para 480×320 (punto 1).
 
-## 4. Quitar los metadatos de autor
-- [ ] EXIF de las fotos: quitar el tag `Artist` (`exif_writer.cpp`). Hay que ajustar la cantidad de entradas de IFD0 (de 5 a 4) y los offsets.
-- [ ] AVI: quitar el chunk `IART` (`avi_writer.cpp`) y ajustar `infoPayload`.
-- [ ] Decidir qué hacer con la pantalla de arranque, que muestra `github/barkinsarikartal` (`main.cpp`, `runBootAnimation`).
+## 4. Quitar los metadatos de autor ✅ (2026-11-27)
+- [x] EXIF de las fotos: quitar el tag `Artist` (`exif_writer.cpp`). Hay que ajustar la cantidad de entradas de IFD0 (de 5 a 4) y los offsets.
+- [x] AVI: quitar el chunk `IART` (`avi_writer.cpp`) y ajustar `infoPayload`.
+- [x] Pantalla de arranque: se quitó la línea `github/barkinsarikartal`.
 - Nota: el copyright de `LICENSE` se mantiene, porque lo exige la licencia MIT.
 
 ## 5. Servidor web (`src/wifi_server.cpp`)
@@ -153,16 +158,16 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 | `/api/download?file=` | GET | Descarga el archivo, con barra de progreso |
 | `/api/preview?file=` | GET | Miniatura: la foto, o un cuadro del video a ~1.2 s |
 | `/api/delete?file=` | DELETE | Borra un archivo. El borrado múltiple y "borrar todo" llaman a esta ruta varias veces |
-- [ ] Validar `file`: solo archivos de la raíz con extensión `.jpg`/`.avi`, sin `..`. Hoy se puede leer o borrar cualquier archivo de la SD.
-- [ ] Agregar el endpoint de configuración WiFi (punto 3b).
+- [x] Validar `file` (`validateFileParam`, responde 400): solo archivos de la raíz con extensión `.jpg`/`.avi`, sin `..`. Antes se podía leer o borrar cualquier archivo de la SD.
+- [x] Endpoint de configuración WiFi (punto 3b). También `POST /api/time` (punto 7).
 
 ## 6. AGENTS.md — ✅ hecho
 - [x] `AGENTS.md` escrito: build y pruebas, mapa de archivos, arquitectura, reglas que no hay que romper y convenciones. Remite a este `PLAN.md` para ver el estado.
 - No hace falta `CLAUDE.md`: Claude Code lee `AGENTS.md` solo cuando no existe un `CLAUDE.md`. Si alguna vez se agrega uno, tiene que empezar con `@AGENTS.md`.
 
 ## 7. Otros temas detectados
-- [ ] README: dice `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y falta `exif_writer.cpp` en la tabla. Más adelante, actualizarlo con la pantalla nueva, el touch y el WiFi configurable.
-- [ ] La fecha EXIF es la de compilación (no hay reloj). Opcional: tomar la hora del celular al conectarse al portal.
+- [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. Falta actualizarlo con la pantalla nueva y el touch.
+- [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
 
 ## 8. Interfaz touch, con el rotary encoder opcional (al final)
 **Hardware:** el touch de este tipo de módulos es **resistivo, con controlador XPT2046 por SPI**. Usa el mismo bus, más `T_CS` y, opcionalmente, `T_IRQ`. LovyanGFX lo soporta (`Touch_XPT2046`).

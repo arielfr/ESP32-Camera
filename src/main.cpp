@@ -2110,7 +2110,7 @@ void exitMenuToIdle() {
 
 // ================= BOOT ANIMATION =================
 // Retro startup sequence: colour-stepping fade-in of the title text,
-// LED flash accent, and subtitle. Runs once during setup(), ~2 seconds.
+// LED flash accent, and firmware version. Runs once during setup(), ~2 seconds.
 // Uses direct TFT calls (no spiMutex needed — tasks haven't started yet).
 static void runBootAnimation() {
   tft.fillScreen(TFT_BLACK);
