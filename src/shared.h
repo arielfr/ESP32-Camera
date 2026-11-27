@@ -78,8 +78,10 @@
 #define FIRMWARE_VERSION "v1.8"
 
 // ================= WIFI AP CONFIG =================
-#define WIFI_SSID "Retro_Cam"
-#define WIFI_PASS "barkinsarikartal"
+// Defaults only: the active credentials live in NVS (see wifi_server.cpp).
+// An empty default password means an open network.
+#define WIFI_DEFAULT_SSID "ESP32-Camera"
+#define WIFI_DEFAULT_PASS ""
 
 // ================= DEBUG FLAGS =================
 // Set to 1 to enable Serial.printf for every InputEvent sent.
@@ -125,7 +127,7 @@
 
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
-#define SETTINGS_COUNT  15
+#define SETTINGS_COUNT  16
 
 // ================= APP STATE & EVENTS =================
 enum AppState {
@@ -280,6 +282,8 @@ void endAVI(File &file, int fps, int width, int height);
 // ================= FUNCTION PROTOTYPES — wifi_server.cpp =================
 void startWiFiMode();
 void stopWiFiMode();
+void loadWiFiCredentials(String &ssid, String &pass);
+void resetWiFiCredentials();
 
 // ================= FUNCTION PROTOTYPES — gallery.cpp =================
 void scanGalleryFiles(bool videosOnly);

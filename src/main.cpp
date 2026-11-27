@@ -913,6 +913,23 @@ static void taskInput(void *pvParameters) {
                 break;  // handled — skip normal val logic
               }
 
+              // Special case: WiFi reset (index 15) — action-type setting, same flow
+              if (settingsIndex == 15) {
+                if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+                  resetCounterConfirm = 1 - resetCounterConfirm;
+                } else if (ev.type == INPUT_ENC_CLICK) {
+                  if (resetCounterConfirm == 1) resetWiFiCredentials();
+                  settingsEditing = false;
+                  resetCounterConfirm = 0;
+                } else if (ev.type == INPUT_ENC_LONG) {
+                  settingsEditing = false;
+                  resetCounterConfirm = 0;
+                }
+                galleryNeedsRedraw = true;
+                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+                break;  // handled — skip normal val logic
+              }
+
               int *val = nullptr;
               int lo = 0, hi = 0;
               switch (settingsIndex) {
