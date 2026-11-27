@@ -126,9 +126,9 @@ void setup() {
   SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, SD_CS_PIN);
   delay(100);
 
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(TFT_BLACK);
+  tft.initDisplay();   // init + rotation + clear (see display_config.h)
+  Serial.printf("[TFT] Display: %s (%dx%d panel, UI %dx%d)\n",
+                DISPLAY_NAME, SCREEN_W, SCREEN_H, tft.width(), tft.height());
 
   // Boot animation — retro first impression before hardware init
   runBootAnimation();

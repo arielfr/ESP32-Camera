@@ -96,6 +96,30 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 
 ---
 
+## Alternative Display: 3.5" ILI9488 (320×480, SPI)
+
+The firmware also supports the common 3.5" ILI9488 SPI module (e.g. Hosyond / MSP3520, with XPT2046 touch and its own SD slot). Select it at build time with the `ili9488` PlatformIO environment (default); the original 2.0" ST7789 is the `st7789` environment. All display-specific code lives in `src/display_config.h`.
+
+For now the UI keeps its 320×240 layout, drawn in a window centred on the 480×320 screen (black border).
+
+| ILI9488 module pin | XIAO ESP32-S3 |
+|---|---|
+| VCC | 3.3 V |
+| GND | GND |
+| CS | GPIO 1 |
+| RESET | GPIO 3 |
+| DC/RS | GPIO 2 |
+| SDI (MOSI) | GPIO 9 |
+| SCK | GPIO 7 |
+| LED (backlight) | 3.3 V |
+| SDO (MISO) | **not connected** — the ILI9488 does not release MISO and would block the SD card |
+| T_CLK, T_CS, T_DIN, T_DO, T_IRQ | not connected yet (touch support is planned) |
+| SD_* (module's SD slot) | not used — photos/videos go to the XIAO Sense SD card |
+
+> If the module is powered from 3.3 V, check whether jumper **J1** must be bridged to bypass its on-board regulator.
+
+---
+
 ## 3D Printable Parts
 
 The enclosure is fully 3D-printable. STL files for the camera case are included in the [`models/`](models/) directory; the XIAO case and accessory parts are sourced from the community.
@@ -137,9 +161,9 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 
 1. Install **Visual Studio Code** with the PlatformIO extension
 2. Clone / open this folder in VS Code
-3. PlatformIO auto-detects `seeed_xiao_esp32s3` from `platformio.ini`
-4. **Build:** `PlatformIO: Build`
-5. **Upload:** Connect XIAO via USB-C → `PlatformIO: Upload`
+3. Pick the environment for your display in the status bar: `ili9488` (3.5", default) or `st7789` (2.0")
+4. **Build:** `PlatformIO: Build` (CLI: `pio run -e ili9488`)
+5. **Upload:** Connect XIAO via USB-C → `PlatformIO: Upload` (CLI: `pio run -e ili9488 -t upload`)
 6. **Monitor:** Serial monitor at **115200 baud**
 
 ### Arduino IDE
@@ -241,7 +265,8 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 
 | File | Responsibility |
 |---|---|
-| `shared.h` | Common includes, defines, structs, enums, LGFX class, extern declarations, prototypes |
+| `shared.h` | Common includes, defines, structs, enums, extern declarations, prototypes |
+| `display_config.h` | Display selection (ST7789 / ILI9488): TFT pins, LGFX class, screen/UI geometry |
 | `main.cpp` | setup/loop, FreeRTOS tasks (capture, display, recorder, input, SD monitor), ISRs, camera/mic init |
 | `avi_writer.cpp` | AVI file creation: startAVI, writeAVIFrameFromBuf, writeAVIAudioChunk, endAVI |
 | `wifi_server.cpp` | WiFi AP + async web server with tabbed HTML file manager |

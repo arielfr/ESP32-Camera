@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
+#include "display_config.h"
 #include <Preferences.h>
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -34,12 +35,7 @@
 // to board GND, freeing GPIO4 for 2× white LEDs with 100Ω resistors (~6 mA).
 #define LED_FLASHLIGHT_PIN 4
 
-#define TFT_CS            1
-#define TFT_DC            2
-#define TFT_RST           3
-#define TFT_SCK           7
-#define TFT_MISO          8
-#define TFT_MOSI          9
+// TFT pins: see display_config.h
 
 // ================= MIC PINS (XIAO ESP32-S3 Sense built-in PDM) =================
 #define I2S_MIC_CLK_PIN   42
@@ -198,36 +194,7 @@ struct CameraSettings {
 typedef struct { int idx; size_t len; } RecFrame;
 
 // ================= TFT CLASS =================
-class LGFX : public lgfx::LGFX_Device {
-  lgfx::Panel_ST7789 _panel;
-  lgfx::Bus_SPI _bus;
-public:
-  LGFX() {
-    auto bcfg = _bus.config();
-    bcfg.spi_host = SPI2_HOST;
-    bcfg.spi_mode = 0;
-    bcfg.freq_write = 80000000;  // 80 MHz
-    bcfg.pin_sclk = TFT_SCK;
-    bcfg.pin_mosi = TFT_MOSI;
-    bcfg.pin_miso = TFT_MISO;
-    bcfg.pin_dc   = TFT_DC;
-    _bus.config(bcfg);
-    _panel.setBus(&_bus);
-
-    auto pcfg = _panel.config();
-    pcfg.pin_cs = TFT_CS;
-    pcfg.pin_rst = TFT_RST;
-    pcfg.panel_width  = 240;
-    pcfg.panel_height = 320;
-    pcfg.offset_x = 0;
-    pcfg.offset_y = 0;
-    pcfg.invert = true;
-    pcfg.rgb_order = false;
-    pcfg.readable = false;
-    _panel.config(pcfg);
-    setPanel(&_panel);
-  }
-};
+// Display-specific class and pins live in display_config.h (selected per PlatformIO env).
 
 // ================= EXTERN GLOBALS — main.cpp =================
 extern LGFX tft;
