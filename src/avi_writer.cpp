@@ -113,10 +113,9 @@ void endAVI(File &file, int fps, int width, int height) {
   uint32_t total_audio_samples = (uint32_t)avi_total_audio_chunks * AUDIO_SAMPLES_PER_FRAME;
 
   // step 1: write INFO LIST chunk at end of file (before idx1)
-  // Contains metadata visible in media players: artist, software, comment.
+  // Contains metadata visible in media players: software, comment.
   file.seek(0, SeekEnd);
 
-  const char *infoArtist   = "github.com/barkinsarikartal";
   const char *infoSoftware = "Retro Cam firmware " FIRMWARE_VERSION;
   const char *infoComment  = "Retro Cam - XIAO ESP32-S3 Sense";
 
@@ -126,12 +125,11 @@ void endAVI(File &file, int fps, int width, int height) {
     if (len % 2 != 0) len++;         // pad to even boundary (RIFF requirement)
     return len;
   };
-  uint32_t iartSize = infoChunkSize(infoArtist);
   uint32_t isftSize = infoChunkSize(infoSoftware);
   uint32_t icmtSize = infoChunkSize(infoComment);
   // LIST header: "LIST" (4) + listSize (4) + "INFO" (4)
   // Sub-chunks: tag (4) + size (4) + data per chunk
-  uint32_t infoPayload = 4 + (4 + 4 + iartSize) + (4 + 4 + isftSize) + (4 + 4 + icmtSize);
+  uint32_t infoPayload = 4 + (4 + 4 + isftSize) + (4 + 4 + icmtSize);
 
   file.write((const uint8_t*)"LIST", 4);
   file.write((uint8_t*)&infoPayload, 4);
@@ -149,7 +147,6 @@ void endAVI(File &file, int fps, int width, int height) {
     }
   };
 
-  writeInfoChunk("IART", infoArtist, iartSize);
   writeInfoChunk("ISFT", infoSoftware, isftSize);
   writeInfoChunk("ICMT", infoComment, icmtSize);
 
