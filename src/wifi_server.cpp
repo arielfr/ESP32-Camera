@@ -1,4 +1,6 @@
 #include "shared.h"
+#include <sys/time.h>
+#include <time.h>
 
 // ================= WIFI FILE SERVER =================
 // WiFi server global — only used in this module.
@@ -51,6 +53,11 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#8e44ad;cursor:pointer;
 .modal{background:#222;border-radius:12px;padding:24px;max-width:320px;width:90%;text-align:center}
 .modal p{margin-bottom:16px;font-size:.95em}
 .modal .btns{justify-content:center}
+details{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;padding:10px 12px;margin-top:16px}
+summary{cursor:pointer;font-weight:600;color:#fff}
+.wifi-form label{display:block;font-size:.8em;color:#888;margin-top:10px}
+.wifi-form input[type=text],.wifi-form input[type=password]{width:100%;padding:9px;margin-top:4px;border-radius:6px;border:1px solid #333;background:#111;color:#fff;font-size:.95em}
+.wifi-form .hint{font-size:.75em;color:#888;margin:8px 0}
 #status{text-align:center;color:#2ecc71;font-size:.85em;margin-bottom:12px;min-height:1.2em}
 </style>
 </head>
@@ -70,6 +77,15 @@ input[type=checkbox]{width:18px;height:18px;accent-color:#8e44ad;cursor:pointer;
  <button class="btn btn-danger" onclick="confirmDeleteAll()">&#9888; Delete All</button>
 </div>
 <div id="list"><div class="empty">Loading...</div></div>
+<details id="wifiBox" ontoggle="if(this.open)loadWifi()"><summary>&#128246; WiFi settings</summary>
+<div class="wifi-form">
+ <label for="wSsid">Network name (SSID, 1-32 characters)</label>
+ <input type="text" id="wSsid" maxlength="32" autocomplete="off">
+ <label for="wPass">Password (8-63 characters, empty = open network)</label>
+ <input type="password" id="wPass" maxlength="63" autocomplete="new-password">
+ <div class="hint" id="wHint"></div>
+ <button class="btn btn-dl" onclick="saveWifi()">Save</button>
+</div></details>
 <div class="modal-bg" id="modalBg"><div class="modal"><p id="modalMsg">Delete?</p><div class="btns"><button class="btn btn-dl" onclick="closeModal()">Cancel</button><button class="btn btn-del" id="modalDel">Delete</button></div></div></div>
 <script>
 let allFiles=[],curTab='photos',selectMode=false,selectedFiles=new Set(),modalCb=null;
@@ -159,7 +175,7 @@ function batchDelete(){
  document.getElementById('modalMsg').textContent='Delete '+names.length+' selected file'+(names.length>1?'s':'')+'?';
  document.getElementById('modalBg').classList.add('show');
 }
-function closeModal(){document.getElementById('modalBg').classList.remove('show');}
+function closeModal(){document.getElementById('modalBg').classList.remove('show');document.getElementById('modalDel').textContent='Delete';}
 document.getElementById('modalDel').onclick=function(){let cb=modalCb;modalCb=null;closeModal();if(cb)cb();};
 async function doDelete(names){
  let s=document.getElementById('status');
@@ -186,11 +202,129 @@ async function doDownload(names){
 }
 function batchDownload(){let names=[...selectedFiles];if(names.length)doDownload(names);}
 function downloadAll(){let names=allFiles.filter(f=>curTab==='videos'?f.isVideo:!f.isVideo).map(f=>f.name);if(names.length)doDownload(names);}
+function loadWifi(){
+ fetch('/api/wifi').then(r=>r.json()).then(d=>{
+  document.getElementById('wSsid').value=d.ssid;
+  document.getElementById('wPass').value='';
+  document.getElementById('wHint').textContent=d.hasPass?'A password is currently set. Type a new one to change it.':'The network is currently open (no password).';
+ }).catch(()=>{document.getElementById('wHint').textContent='Connection error';});
+}
+function saveWifi(){
+ let ssid=document.getElementById('wSsid').value,pass=document.getElementById('wPass').value;
+ let h=document.getElementById('wHint');
+ if(ssid.length<1||ssid.length>32){h.textContent='SSID must be 1-32 characters.';return;}
+ if(pass.length&&(pass.length<8||pass.length>63)){h.textContent='Password must be 8-63 characters, or empty for an open network.';return;}
+ modalCb=()=>{
+  fetch('/api/wifi',{method:'POST',body:new URLSearchParams({ssid:ssid,pass:pass})}).then(r=>r.json()).then(d=>{
+   let s=document.getElementById('status');
+   if(d.ok){s.textContent='Saved. The network is restarting: reconnect to "'+ssid+'" and reload this page.';s.style.color='#e67e22';}
+   else{h.textContent=d.msg||'Save failed';}
+  }).catch(()=>{h.textContent='Connection lost (network restarting?). Reconnect to "'+ssid+'".';});
+ };
+ document.getElementById('modalMsg').textContent='Restart WiFi as "'+ssid+'" ('+(pass.length?'password protected':'open network, no password')+')? You will be disconnected and must reconnect.';
+ document.getElementById('modalDel').textContent='Save';
+ document.getElementById('modalBg').classList.add('show');
+}
+// Send the phone/PC wall-clock time (local time expressed as epoch seconds) so the camera can set its clock.
+fetch('/api/time',{method:'POST',body:new URLSearchParams({t:Math.floor(Date.now()/1000)-new Date().getTimezoneOffset()*60})}).catch(()=>{});
 load();
 </script>
 </body>
 </html>
 )rawliteral";
+
+// ================= WIFI CREDENTIALS (NVS) =================
+// Namespace "wifi", keys "ssid" and "pass". Missing keys fall back to the
+// WIFI_DEFAULT_* values; an empty password means an open network.
+void loadWiFiCredentials(String &ssid, String &pass) {
+  Preferences p;
+  p.begin("wifi", false);  // read-write so a first boot creates the namespace instead of failing
+  ssid = p.getString("ssid", WIFI_DEFAULT_SSID);
+  pass = p.getString("pass", WIFI_DEFAULT_PASS);
+  p.end();
+  if (ssid.length() == 0) ssid = WIFI_DEFAULT_SSID;  // never start an AP with an empty name
+}
+
+static void saveWiFiCredentials(const String &ssid, const String &pass) {
+  Preferences p;
+  p.begin("wifi", false);
+  p.putString("ssid", ssid);
+  p.putString("pass", pass);
+  p.end();
+}
+
+// Restore defaults (open network, default SSID) by erasing the stored values.
+void resetWiFiCredentials() {
+  Preferences p;
+  p.begin("wifi", false);
+  p.clear();
+  p.end();
+  Serial.println("[WIFI] Credentials reset to defaults.");
+}
+
+// Start the soft AP with the stored credentials (open network if no password).
+static void startSoftAP() {
+  String ssid, pass;
+  loadWiFiCredentials(ssid, pass);
+  WiFi.softAP(ssid.c_str(), pass.length() ? pass.c_str() : nullptr);
+  Serial.printf("[WIFI] AP '%s' (%s)\n", ssid.c_str(), pass.length() ? "WPA2" : "open");
+}
+
+static bool hasControlChars(const String &s) {
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (c < 0x20 || c == 0x7F) return true;
+  }
+  return false;
+}
+
+static String jsonEscape(const String &s) {
+  String out;
+  out.reserve(s.length() + 8);
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out;
+}
+
+// Deferred AP restart: runs in its own short-lived task so the async server
+// callback that triggered it can finish sending its response first.
+static std::atomic<bool> wifiRestartPending{false};
+
+static void wifiRestartTask(void *) {
+  vTaskDelay(pdMS_TO_TICKS(1500));  // let the HTTP response flush to the client
+  if (appState == STATE_WIFI_MODE && webServer) {
+    startSoftAP();
+    vTaskDelay(pdMS_TO_TICKS(100));
+    drawWiFiQRScreen(WiFi.softAPIP());  // refresh the pairing screen with the new data
+  }
+  wifiRestartPending = false;
+  vTaskDelete(nullptr);
+}
+
+// Shared validation for every `file=` parameter: root-level .jpg/.avi names only.
+// On success stores the normalised "/name" in `out` and whether it is a video.
+static bool validateFileParam(const String &raw, String &out, bool *isAvi = nullptr) {
+  if (raw.length() == 0 || raw.length() > 64) return false;
+  String name = raw.startsWith("/") ? raw.substring(1) : raw;  // at most one leading '/'
+  if (name.length() == 0) return false;
+  for (size_t i = 0; i < name.length(); i++) {
+    uint8_t c = (uint8_t)name[i];
+    if (c < 0x20 || c > 0x7E) return false;               // printable ASCII only
+    if (c == '/' || c == '\\' || c == '"') return false;  // no subdirs, no header-breaking quote
+  }
+  if (name.indexOf("..") >= 0) return false;
+  String lower = name;
+  lower.toLowerCase();
+  bool jpg = lower.endsWith(".jpg");
+  bool avi = lower.endsWith(".avi");
+  if (!jpg && !avi) return false;
+  out = "/" + name;
+  if (isAvi) *isAvi = avi;
+  return true;
+}
 
 // Start WiFi AP mode: deinit camera, start softAP + web server, show TFT info.
 void startWiFiMode() {
@@ -207,10 +341,10 @@ void startWiFiMode() {
 
   // Start WiFi AP
   WiFi.mode(WIFI_AP);
-  WiFi.softAP(WIFI_SSID, WIFI_PASS);
+  startSoftAP();
   delay(100);
   IPAddress ip = WiFi.softAPIP();
-  Serial.printf("[WIFI] AP started: %s / %s\n", WIFI_SSID, ip.toString().c_str());
+  Serial.printf("[WIFI] AP started: IP %s\n", ip.toString().c_str());
 
   // Allocate and configure web server
   webServer = new AsyncWebServer(80);
@@ -289,8 +423,12 @@ void startWiFiMode() {
       request->send(503, "text/plain", "SD card not mounted");
       return;
     }
-    String filename = request->getParam("file")->value();
-    if (!filename.startsWith("/")) filename = "/" + filename;
+    String filename;
+    bool isAviDl = false;
+    if (!validateFileParam(request->getParam("file")->value(), filename, &isAviDl)) {
+      request->send(400, "text/plain", "Invalid file name");
+      return;
+    }
 
     // Open file and read its size — shared_ptr ensures RAII cleanup
     auto fp = std::make_shared<File>();
@@ -307,7 +445,7 @@ void startWiFiMode() {
       return;
     }
 
-    String contentType = filename.endsWith(".jpg") ? "image/jpeg" : "video/avi";
+    String contentType = isAviDl ? "video/avi" : "image/jpeg";
 
     // Extract just the basename for the Content-Disposition header
     String basename = filename;
@@ -349,10 +487,12 @@ void startWiFiMode() {
       request->send(503, "text/plain", "SD not mounted");
       return;
     }
-    String filename = request->getParam("file")->value();
-    if (!filename.startsWith("/")) filename = "/" + filename;
-
-    bool isAvi = filename.endsWith(".avi");
+    String filename;
+    bool isAvi = false;
+    if (!validateFileParam(request->getParam("file")->value(), filename, &isAvi)) {
+      request->send(400, "text/plain", "Invalid file name");
+      return;
+    }
 
     if (isAvi) {
       // AVI video thumbnail: extract a single JPEG frame into PSRAM, send it.
@@ -437,8 +577,11 @@ void startWiFiMode() {
       request->send(200, "application/json", "{\"ok\":false,\"msg\":\"SD card not mounted\"}");
       return;
     }
-    String filename = request->getParam("file")->value();
-    if (!filename.startsWith("/")) filename = "/" + filename;
+    String filename;
+    if (!validateFileParam(request->getParam("file")->value(), filename)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid file name\"}");
+      return;
+    }
 
     bool ok = false;
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -451,6 +594,72 @@ void startWiFiMode() {
     } else {
       request->send(200, "application/json", "{\"ok\":false,\"msg\":\"Delete failed\"}");
     }
+  });
+
+  // Route: current WiFi settings (never exposes the password itself)
+  webServer->on("/api/wifi", HTTP_GET, [](AsyncWebServerRequest *request) {
+    String ssid, pass;
+    loadWiFiCredentials(ssid, pass);
+    String json = "{\"ssid\":\"" + jsonEscape(ssid) + "\",\"hasPass\":" + (pass.length() ? "true" : "false") + "}";
+    request->send(200, "application/json", json);
+  });
+
+  // Route: change SSID/password (form fields "ssid", "pass"). Empty pass = open network.
+  // Responds first; the AP restarts ~1.5 s later from its own task.
+  webServer->on("/api/wifi", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("ssid", true)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Missing ssid\"}");
+      return;
+    }
+    String ssid = request->getParam("ssid", true)->value();
+    String pass = request->hasParam("pass", true) ? request->getParam("pass", true)->value() : "";
+    if (ssid.length() < 1 || ssid.length() > 32 || hasControlChars(ssid)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"SSID must be 1-32 characters\"}");
+      return;
+    }
+    if (pass.length() != 0 && (pass.length() < 8 || pass.length() > 63)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Password must be 8-63 characters or empty\"}");
+      return;
+    }
+    if (hasControlChars(pass)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid characters in password\"}");
+      return;
+    }
+    bool expected = false;
+    if (!wifiRestartPending.compare_exchange_strong(expected, true)) {
+      request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Restart already in progress\"}");
+      return;
+    }
+    saveWiFiCredentials(ssid, pass);
+    Serial.printf("[WIFI] Credentials updated via portal (SSID '%s', %s)\n", ssid.c_str(), pass.length() ? "WPA2" : "open");
+    request->send(200, "application/json", "{\"ok\":true}");
+    if (xTaskCreate(wifiRestartTask, "wifiRestart", 4096, nullptr, 1, nullptr) != pdPASS) {
+      wifiRestartPending = false;
+      Serial.println("[ERR] Could not start WiFi restart task");
+    }
+  });
+
+  // Route: set the system clock from the browser. `t` = epoch seconds already shifted by the
+  // browser's timezone offset, so with TZ left at UTC time()/localtime() give the user's wall clock.
+  webServer->on("/api/time", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("t", true)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Missing t\"}");
+      return;
+    }
+    long long t = strtoll(request->getParam("t", true)->value().c_str(), nullptr, 10);
+    // Sanity range: 2024-01-01 .. 2100-01-01
+    if (t < 1704067200LL || t > 4102444800LL) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Time out of range\"}");
+      return;
+    }
+    struct timeval tv = { (time_t)t, 0 };
+    settimeofday(&tv, nullptr);
+    struct tm tmv;
+    time_t now = (time_t)t;
+    gmtime_r(&now, &tmv);
+    Serial.printf("[WIFI] Clock set from browser: %04d-%02d-%02d %02d:%02d:%02d\n",
+                  tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    request->send(200, "application/json", "{\"ok\":true}");
   });
 
   webServer->begin();

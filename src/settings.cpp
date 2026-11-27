@@ -152,7 +152,7 @@ void drawSettingsMenu() {
     "Brightness", "Contrast", "Saturation", "Auto Exposure Level",
     "White Balance", "Effect", "Horizontal Mirror", "Vertical Flip", "JPEG Quality",
     "Timelapse Interval", "Rec Limit", "Flashlight", "Reset Counter",
-    "Self Timer", "Slide Interval"
+    "Self Timer", "Slide Interval", "Reset WiFi"
   };
   static const char* const wbLabels[] = {
     "Auto", "Sunny", "Cloud", "Office", "Home"
@@ -167,7 +167,8 @@ void drawSettingsMenu() {
     camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality,
     camSettings.timelapse_interval, camSettings.rec_max_seconds,
     camSettings.flashlight_on, resetCounterConfirm,
-    camSettings.selftimer_seconds, camSettings.slideshow_interval
+    camSettings.selftimer_seconds, camSettings.slideshow_interval,
+    resetCounterConfirm
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -213,6 +214,9 @@ void drawSettingsMenu() {
         } else {
           snprintf(valBuf, sizeof(valBuf), "P:%d V:%d", pictureNumber, videoNumber);
         }
+      } else if (i == 15) {
+        // Reset WiFi — action-type setting (shares the confirm flag with Reset Counter)
+        snprintf(valBuf, sizeof(valBuf), "%s", editing ? (vals[i] ? "YES" : "No") : "Defaults");
       } else if (i == 4) {
         snprintf(valBuf, sizeof(valBuf), "%s", wbLabels[constrain(vals[i], 0, 4)]);
       } else if (i == 5) {
