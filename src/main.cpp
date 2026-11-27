@@ -2122,15 +2122,6 @@ static void runBootAnimation() {
   delay(120);
   digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
-  // Subtitle fade-in
-  delay(150);
-  tft.setTextSize(2);
-  tft.setTextColor(tft.color565(80, 80, 80), TFT_BLACK);
-  tft.drawString("github/barkinsarikartal", tft.width() / 2, 145);
-  delay(100);
-  tft.setTextColor(0x7BEF, TFT_BLACK);  // light grey
-  tft.drawString("github/barkinsarikartal", tft.width() / 2, 145);
-
   // Firmware version tag
   delay(100);
   tft.setTextSize(2);
