@@ -182,7 +182,10 @@ void setup() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn     = PWDN_GPIO_NUM;
   config.pin_reset    = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 20000000;
+  // 24 MHz (the OV2640 maximum). Measured with DEBUG_PERF: the camera, not the SPI
+  // push (47 ms), limited the viewfinder. 20 -> 24 MHz: 11.1 -> 14.8 FPS idle,
+  // photo capture 1.40 -> 1.19 s.
+  config.xclk_freq_hz = 24000000;
 
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
 
@@ -252,6 +255,11 @@ static std::atomic<bool> vfPanelDirty{true};   // button column needs a full red
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
 
 // Camera screens: preview + button column.
+// DEBUG_PERF accumulators (written by taskCapture / taskDisplay, printed 1 Hz;
+// approximate counters, no locking needed for a diagnostic).
+static uint32_t perfGetUs = 0, perfGetN = 0, perfCopyUs = 0, perfCopyN = 0;
+static uint32_t perfLockUs = 0, perfLockN = 0, perfPushUs = 0, perfPushN = 0;
+
 static bool isCameraState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
 }
@@ -1393,7 +1401,9 @@ static void taskCapture(void *pvParameters) {
     }
 
     // ---- Normal frame capture ----
+    const uint32_t tGet0 = micros();
     camera_fb_t *fb = esp_camera_fb_get();
+    if (DEBUG_PERF && fb) { perfGetUs += micros() - tGet0; perfGetN++; }
 
     if (!fb) {
       fail_count++;
@@ -1427,7 +1437,9 @@ static void taskCapture(void *pvParameters) {
       if (cs == STATE_IDLE || cs == STATE_RECORDING) {
         int ws = dispWriteSlot.load();
         if (ws != dispRendering.load() && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
+          const uint32_t tCpy0 = micros();
           memcpy(dispBuf[ws], fb->buf, fb->len);
+          if (DEBUG_PERF) { perfCopyUs += micros() - tCpy0; perfCopyN++; }
           dispLen[ws] = fb->len;
           dispReadSlot.store(ws);
           dispWriteSlot.store(1 - ws);
@@ -1577,7 +1589,9 @@ static void taskDisplay(void *pvParameters) {
 
     dispRendering.store(rs);  // mark slot as being rendered
 
+    const uint32_t tLock0 = micros();
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      if (DEBUG_PERF) { perfLockUs += micros() - tLock0; perfLockN++; }
       tft.startWrite();
       const bool rec  = (appState == STATE_RECORDING);
       const int ox = vfOriginX(), oy = vfOriginY();
@@ -1613,7 +1627,9 @@ static void taskDisplay(void *pvParameters) {
       }
       else {
         // idle: the whole 320x240 frame in one transfer
+        const uint32_t tPush0 = micros();
         tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
+        if (DEBUG_PERF) { perfPushUs += micros() - tPush0; perfPushN++; }
       }
 
       tft.endWrite();
@@ -1628,6 +1644,13 @@ static void taskDisplay(void *pvParameters) {
     if (now - last_fps_time >= 1000) {
       fps = frame_count * 1000.0 / (now - last_fps_time);
       drawStatusBar(fps);
+      if (DEBUG_PERF && appState == STATE_IDLE) {
+        auto avg = [](uint32_t us, uint32_t n) { return n ? us / 1000.0f / n : 0.0f; };
+        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu)\n",
+                      fps, avg(perfGetUs, perfGetN), (unsigned long)perfGetN, avg(perfCopyUs, perfCopyN),
+                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN);
+        perfGetUs = perfGetN = perfCopyUs = perfCopyN = perfLockUs = perfLockN = perfPushUs = perfPushN = 0;
+      }
       frame_count = 0;
       last_fps_time = now;
     }

@@ -116,6 +116,12 @@ inline int photoQualityLevel(int q) {
 #ifndef DEBUG_TOUCH
 #define DEBUG_TOUCH 0
 #endif
+// Set to 1 to log, once per second, where the idle viewfinder frame time goes
+// (camera fb_get, copy to the display buffer, mutex wait, SPI push).
+// Without editing: PLATFORMIO_BUILD_FLAGS=-DDEBUG_PERF=1
+#ifndef DEBUG_PERF
+#define DEBUG_PERF 0
+#endif
 
 // ================= AUDIO SETTINGS =================
 #define AUDIO_SAMPLE_RATE       16000
