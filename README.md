@@ -4,35 +4,24 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 
 ---
 
-## Demo Video
-
-<div align="center">
-  <a href="https://youtu.be/0UTXGptOVkc">
-    <img src="https://i.ytimg.com/vi/0UTXGptOVkc/hqdefault.jpg" width="700" alt="XIAO ESP32-S3 Retro Camera — Demo Video">
-  </a>
-  <br>
-  <strong><a href="https://youtu.be/0UTXGptOVkc">Watch the full demo on YouTube</a></strong>
-</div>
-
----
-
 ## Features
 
 - **High-Resolution Photo Capture** — HD JPEG images (1280×720) saved to SD card
 - **Video Recording with Audio** — MJPEG video at 480×320, 10 FPS, with 16 kHz mono PCM audio via the built-in PDM microphone, saved as `.avi`
-- **Live Viewfinder** — Real-time 320×240 RGB565 camera preview on the TFT display
+- **Live Viewfinder** — Real-time 320×240 RGB565 camera preview (~14.8 FPS) next to a column of touch buttons (shutter, MENU) on the 480×320 TFT
 - **Main Menu** — Touch / encoder main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse and Slideshow (the header back button returns to the viewfinder)
 - **Camera Settings** — On-device configuration of 17 parameters (brightness, contrast, saturation, AE level, white balance, special effects, mirror, flip, photo quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, self-timer, slideshow interval, WiFi reset, touch calibration) with NVS persistence
-- **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter button
-- **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via encoder
-- **Slideshow Mode** — Auto-advance full-screen photo slideshow from the main menu; configurable interval (3 / 5 / 10 s); pause/resume (encoder click), exit (encoder long press), emergency exit (shutter)
-- **Recording Duration Limit** — Configurable auto-stop for video recording (30s–15min or unlimited)
+- **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter or a tap
+- **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via touch or encoder
+- **Slideshow Mode** — Auto-advance full-screen photo slideshow from the main menu; configurable interval (3 / 5 / 10 s); pause/resume (tap or encoder click), swipe for next/previous, exit with the back button or encoder long press, emergency exit (shutter)
+- **Recording Duration Limit** — Configurable auto-stop for video recording (30 s–15 min, or off; recordings always stop at ~15 min)
 - **LED Flashlight & Recording Indicator** — General-purpose LED flashlight that also acts as a 1 Hz blinking recording indicator or continuous video light; also blinks as self-timer cue
-- **FPS Counter & SD Status** — Live overlay showing frame rate and SD card health
-- **WiFi File Server** — AP mode with a tabbed HTML file manager (Photos / Videos tabs with file count badges, sorted newest-first); download with browser progress bar, preview, delete individual files, **bulk-select and delete multiple files**, or **delete all** photos/videos in one tap; video thumbnail support; **QR code pairing screen** on the TFT displays credentials and a scannable WIFI: QR code for instant phone connection
-- **On-Device Gallery** — Browse photos and videos in a **4×3 thumbnail grid** (12 items per page); drill into a full-screen detail view with encoder click; video thumbnails show a play icon overlay; page indicator shows current position
-- **Silent Video Playback** — Plays AVI recordings on the TFT by parsing MOVI JPEG chunks; frame timing derived from the AVI header's `microSecPerFrame` for accurate real-time speed; pause/resume/stop via encoder
+- **FPS Counter & SD Status** — Frame rate and SD card health in the viewfinder's button column
+- **WiFi File Server** — AP mode with a tabbed HTML file manager (Photos / Videos tabs with file count badges, sorted newest-first); download with browser progress bar, preview, delete individual files, **bulk-select and delete multiple files**, or **delete all** photos/videos in one tap; video thumbnail support; **two QR codes** on the TFT: one joins the network, the other opens the portal; configurable network name and password from the portal; clock sync from the browser for EXIF dates
+- **On-Device Gallery** — Browse photos and videos in a **4×3 thumbnail grid** (12 items per page); tap (or encoder click) to open a detail view; video thumbnails show a play icon overlay; Prev / Next buttons and a page indicator
+- **Silent Video Playback** — Plays AVI recordings on the TFT by parsing MOVI JPEG chunks; frame timing derived from the AVI header's `microSecPerFrame` for accurate real-time speed; pause/resume/stop by touch or encoder
 - **File Deletion** — Delete photos and videos directly from the device with a confirmation dialog
+- **Touch + Encoder** — Every screen works with the resistive touch panel (finger-sized buttons, swipes, 4-point calibration stored in NVS) and with the rotary encoder
 - **Reliable AVI Encoding** — Accurate `idx1` index table built from actual chunk write order (written in 8 KB batches); recording stops automatically before the index tables fill up (~15 min); `endAVI()` safely handles SD removal mid-recording
 - **A/V Synchronisation** — variable-size audio chunks (no padding) and a video rate derived from the audio duration, so audio and video always last the same
 - **Atomic Multi-Core Synchronisation** — `std::atomic<int>` for all inter-core display-buffer state, preventing SMP data races
@@ -44,101 +33,95 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 
 | Component | Part |
 |---|---|
-| Microcontroller | Seeed Studio XIAO ESP32-S3 Sense (OV2640 + SD card expansion) |
-| Display | 3.5" TFT LCD — ILI9488, 320×480, SPI, with XPT2046 resistive touch (Hosyond / MSP3520 style) |
-| Rotary Encoder | EC11 with push button (CLK: GPIO 6, DT: GPIO 43, SW: GPIO 44) |
-| Shutter button | 1× tactile button (GPIO 5 to GND) |
-| LED Flashlights | 2× 5mm white LEDs with 100Ω resistor (GPIO 4) |
-| Storage | MicroSD card, FAT32 formatted |
+| Microcontroller | Seeed Studio XIAO ESP32-S3 Sense (OV2640 camera, PDM microphone and microSD slot on the expansion board) |
+| Display | 3.5" TFT LCD, ILI9488, 320×480 native (used in landscape, 480×320), SPI, with XPT2046 resistive touch (Hosyond / MSP3520 style, 14-pin module) |
+| Rotary encoder | EC11 with push button (a KY-040 module also works) |
+| Shutter button | 1× tactile button |
+| Flashlight LED | White LED with a 100 Ω series resistor (also the recording indicator and self-timer cue) |
+| Storage | microSD card, FAT32 formatted, in the XIAO Sense slot |
 | Power | 3.7 V Li-ion battery or USB-C |
 
 ---
 
-## Pin Configuration
+## Wiring
 
-<div align="center">
-  <img src="images/connections.png" width="600" alt="Connection Diagram">
-  <br><em>The diagram shows the original 2.0" ST7789 display; for the ILI9488 + touch wiring see the next section.</em>
-  <br><br>
-  <table>
-    <tr>
-      <td valign="top" align="center">
-        <h3>Buttons & Control</h3>
-        <table>
-          <tr><th>Function</th><th>GPIO</th></tr>
-          <tr><td>Encoder CLK</td><td>GPIO 6 (INPUT_PULLUP)</td></tr>
-          <tr><td>Encoder DT</td><td>GPIO 43 (INPUT_PULLUP)</td></tr>
-          <tr><td>Encoder SW (Button)</td><td>GPIO 44 (INPUT_PULLUP)</td></tr>
-          <tr><td>Shutter</td><td>GPIO 5 (INPUT_PULLUP to GND)</td></tr>
-          <tr><td>LED Flashlights with 100Ω Resistor</td><td>GPIO 4 (OUTPUT)</td></tr>
-          <tr><td>SD Card CS</td><td>GPIO 21</td></tr>
-          <tr><td>Mic CLK (PDM)</td><td>GPIO 42</td></tr>
-          <tr><td>Mic DATA (PDM)</td><td>GPIO 41</td></tr>
-          <tr><td colspan="2"><em>TFT, touch and SD share SPI2_HOST (MISO: GPIO 8)</em></td></tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</div>
+This is the single reference for all connections. The original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository ([barkinsarikartal/ESP32-Camera](https://github.com/barkinsarikartal/ESP32-Camera)). Display-specific code is all in `src/display_config.h`; pins are defined in `src/display_config.h` (TFT, touch) and `src/shared.h` (everything else).
 
----
+The **XIAO label** is what is printed on the board; the GPIO number is what the firmware uses.
 
-## Display: 3.5" ILI9488 (320×480, SPI) + touch
+### TFT (ILI9488 module)
 
-This fork targets the common 3.5" ILI9488 SPI module (e.g. Hosyond / MSP3520, with XPT2046 touch and its own SD slot). The original 2.0" ST7789 build is available in the upstream repository ([barkinsarikartal/ESP32-Camera](https://github.com/barkinsarikartal/ESP32-Camera)). All display-specific code lives in `src/display_config.h`.
+| Module pin | XIAO label | GPIO | Note |
+|---|---|---|---|
+| VCC | 3V3 | - | Power the module from 3.3 V (see power notes below) |
+| GND | GND | - | |
+| CS | D0 | 1 | |
+| DC / RS | D1 | 2 | |
+| RESET | 3V3 | - | Tied to 3.3 V: the panel is reset by software at boot |
+| SDI (MOSI) | D10 | 9 | Shared with touch and SD |
+| SCK | D8 | 7 | Shared with touch and SD |
+| LED (backlight) | 3V3 | - | Always on |
+| SDO (MISO) | **not connected** | - | **Leave it open.** The ILI9488 does not release this line and would block the SD card |
 
-For now the UI keeps its 320×240 layout, drawn in a window centred on the 480×320 screen (black border).
+### Touch (XPT2046, same module)
 
-| ILI9488 module pin | XIAO ESP32-S3 |
+| Module pin | XIAO label | GPIO | Note |
+|---|---|---|---|
+| T_CS | D2 | 3 | |
+| T_CLK | D8 | 7 | Shared with the TFT SCK |
+| T_DIN | D10 | 9 | Shared with the TFT MOSI |
+| T_DO | D9 | 8 | Shared MISO (together with the SD card) |
+| T_IRQ | not connected | - | The touch is polled |
+
+The module's own SD slot (`SD_*` pins) is **not connected**: photos and videos go to the XIAO Sense microSD slot.
+
+### Buttons, encoder and LED
+
+| Part | Connection | XIAO label | GPIO |
+|---|---|---|---|
+| Shutter button | one leg to the pin, the other to GND | D4 | 5 |
+| Encoder CLK (A) | EC11 pin A | D5 | 6 |
+| Encoder DT (B) | EC11 pin B | D6 | 43 |
+| Encoder C (common) | GND | GND | - |
+| Encoder SW (push button) | one side to the pin, the other to GND | D7 | 44 |
+| KY-040 module `+` | only if you use the KY-040 module | 3V3 | - |
+| Flashlight LED | pin → 100 Ω → LED anode, cathode → GND | D3 | 4 |
+
+The firmware enables internal pull-ups on the encoder and shutter pins, so no external resistors are needed.
+
+### Built into the XIAO ESP32-S3 Sense (no wiring)
+
+| Part | Pins |
 |---|---|
-| VCC | 3.3 V |
-| GND | GND |
-| CS | GPIO 1 |
-| RESET | **3.3 V** (software reset; GPIO 3 is used by the touch T_CS) |
-| DC/RS | GPIO 2 |
-| SDI (MOSI) | GPIO 9 |
-| SCK | GPIO 7 |
-| LED (backlight) | 3.3 V |
-| SDO (MISO) | **not connected** — the ILI9488 does not release MISO and would block the SD card |
-| T_CS | GPIO 3 |
-| T_CLK | GPIO 7 (shared SCK) |
-| T_DIN | GPIO 9 (shared MOSI) |
-| T_DO | GPIO 8 (shared MISO, together with the SD card) |
-| T_IRQ | not connected (the touch is polled) |
-| SD_* (module's SD slot) | not used — photos/videos go to the XIAO Sense SD card |
+| microSD slot | CS = GPIO 21; SCK / MOSI / MISO shared with the TFT and touch (GPIO 7 / 9 / 8) |
+| PDM microphone | CLK = GPIO 42, DATA = GPIO 41 |
+| OV2640 camera | Connector on the expansion board (pins in `src/shared.h`) |
 
-> If the module is powered from 3.3 V, check whether jumper **J1** must be bridged to bypass its on-board regulator.
+TFT, touch and SD share one SPI bus (`SPI2_HOST`), so every access in the firmware goes through `spiMutex`.
 
-### Touch
-The resistive touch panel works alongside the rotary encoder: every screen accepts both, and every button is finger-sized. Touch gestures are translated into the same actions as the encoder.
-- **Viewfinder:** 320×240 preview on the left, button column on the right (FPS, SD status, version, **shutter** and **MENU**). Shutter: tap = photo, hold 1 s = start recording, tap the red square = stop. Touching the preview does nothing. While recording, the elapsed time shows under the preview.
-- **Back:** the **<** button at the top-left of every screen, or a **long press anywhere** (same as the encoder long press). In the main menu the back button is also an encoder stop.
-- **Gallery:** Photos / Videos tiles; 4×3 thumbnail grid with **Prev / Next** (or swipe); in a photo or video, tap the sides for previous / next, **Delete** in the header, **▶** to play a video.
-- **Settings:** tap a row, then **−** / **+** and **OK** (header). ▲ / ▼ or a vertical swipe scroll a page.
-- **Video player:** pause/play and **STOP** buttons in the right column. **Slideshow:** tap = pause, swipe = next/previous, **<** = exit. **Timelapse:** **Pause / Stop** buttons. **Self-timer:** tap anywhere to cancel.
-- **WiFi:** two QR codes, one to join the camera's network and one to open the portal.
-- **Calibration:** run it once: **hold MENU for 3 s** in the viewfinder (or **Settings → Touch Calib**) and tap the centre of each of the four crosses. It is stored in NVS; until then a rough default mapping is used.
+### Power notes
+
+- When the board runs from the battery connector, the XIAO's 5 V pin is disabled. Power the **TFT VCC and LED from 3V3** so the display works on battery too.
+- If the panel does not light up on 3.3 V, check the module's **J1** jumper: bridge it to bypass the on-board regulator. Only do this if needed; the tested module worked from 3.3 V without it.
+- The original build was soldered on perfboard and powered by a 3.7 V 18650 Li-ion cell; this fork has been tested on a breadboard over USB.
 
 ---
 
 ## 3D Printable Parts
 
-The enclosure is fully 3D-printable. STL files for the camera case are included in the [`models/`](models/) directory; the XIAO case and accessory parts are sourced from the community.
+> **These parts are for the original 2.0" ST7789 build and do not fit the 3.5" ILI9488 module used by this fork.** They are kept for reference (and for the XIAO case and the button / knob parts, which are still usable). A case for the 3.5" module has not been designed yet.
 
-### Camera Case (included in repo)
+STL files are in the [`models/`](models/) directory; the XIAO case and accessory parts are sourced from the community.
+
+### Camera case for the original 2.0" display (included in repo)
 
 | File | Description |
 |---|---|
 | [`box_final.stl`](models/box_final.stl) | Main body / enclosure box |
 | [`cam_final.stl`](models/cam_final.stl) | Front camera mount |
-| [`2inc_tft_final.stl`](models/2inc_tft_final.stl) | Rear TFT display frame (2.0" ST7789, original hardware; does not fit the 3.5" module) |
+| [`2inc_tft_final.stl`](models/2inc_tft_final.stl) | Rear TFT display frame (2.0" ST7789; does not fit the 3.5" module) |
 
 **Assembly hardware:** 8× M3×5.75 brass heat-set inserts + 8× M3×5 screws.
-
-<div align="center">
-  <img src="images/box1.jpg" width="400" alt="Camera case – view 1">
-  <img src="images/box2.jpg" width="400" alt="Camera case – view 2">
-</div>
 
 ### XIAO ESP32-S3 Sense Case
 
@@ -158,130 +141,134 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 
 ## Installation & Setup
 
-### PlatformIO (Recommended)
+The project is built with PlatformIO using the **pioarduino** platform (Arduino-ESP32 4.x on ESP-IDF 6.x). Library and platform versions are pinned in `platformio.ini`.
 
-1. Install **Visual Studio Code** with the PlatformIO extension
+1. Install **Visual Studio Code** with the **pioarduino IDE** extension (do not install the official PlatformIO IDE extension at the same time; they conflict)
 2. Clone / open this folder in VS Code
 3. The only environment is `ili9488` (selected by default)
-4. **Build:** `PlatformIO: Build` (CLI: `pio run -e ili9488`)
-5. **Upload:** Connect XIAO via USB-C → `PlatformIO: Upload` (CLI: `pio run -e ili9488 -t upload`)
-6. **Monitor:** Serial monitor at **115200 baud**
+4. **Build:** `pio run -e ili9488`
+5. **Upload:** connect the XIAO via USB-C, then `pio run -e ili9488 -t upload`
+6. **Monitor:** `pio device monitor -b 115200` (serial monitor at **115200 baud**)
 
-### Arduino IDE
+The Arduino IDE is not supported: the build depends on the pinned platform, library versions and compiler flags in `platformio.ini`.
 
-1. Board Manager URL: `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json`
-2. Install **esp32 by Espressif Systems** (v3.x+)
-3. Board: **XIAO_ESP32S3** | PSRAM: **OPI PSRAM**
-4. Install **LovyanGFX** via Library Manager
-5. Open `src/main.cpp` (or the whole project folder), upload
+On first use, calibrate the touch panel: hold **MENU** for 3 s on the viewfinder (or **Settings → Touch Calib**) and tap the centre of the four crosses. Until then a rough default mapping is used.
 
 ---
 
 ## Usage
 
+Every screen works with both the touch panel and the rotary encoder. Buttons are finger-sized. Encoder actions: **turn** = move / change, **click** = select / confirm, **long press** (> 0.5 s) = back.
+
+### General touch controls
+- **Back:** the **<** button at the top-left of every menu screen, or a **long press** (hold > 0.6 s) anywhere. In the main menu the back button is also an encoder stop (turn past the last tile).
+- **Swipe** left / right: previous / next page or photo. Swipe up / down scrolls the settings list.
+- **Touch calibration:** see Installation & Setup. Calibration is stored in NVS.
+- The **shutter button** (physical) exits any menu or gallery screen immediately (emergency exit to the viewfinder); a long press there exits and starts recording.
+
+### Viewfinder
+- The 320×240 live preview is on the left. The column on the right shows FPS, SD status (`SD` / `NO SD` / `SD FULL`) and the firmware version, plus the round **shutter** button and the **MENU** button.
+- Touching the preview does nothing, so photos are never taken by accident.
+- **Encoder click** = MENU button = open the main menu.
+- **Hold MENU for 3 s** = start touch calibration.
+
 ### Taking a Photo
-- **Short press** (< 1 s) the shutter button
-- Camera switches to HD mode, captures, saves → `/hd_pic_N.jpg` (with an EXIF block: make, model, software, date)
-- Screen shows "HOLD ON…" then "PIC SAVED #N"
+- **Short press** (< 1 s) of the shutter button, or **tap** the on-screen shutter
+- The camera switches to HD mode, captures and saves `/hd_pic_N.jpg` (with an EXIF block: make, model, software, date)
+- The screen shows "HOLD ON..." then "PIC SAVED #N"
+- The gallery thumbnail is generated right after saving
 
 ### Recording Video
-- **Long press** (> 1 s) the shutter button to start
-- Records MJPEG + PCM audio → `/vid_N.avi`
-- Screen shows blinking red indicator + elapsed time HH:MM:SS, and physical LED blinks at 1 Hz (or acts as continuous video light if flashlight is enabled)
-- **Press again** to stop (minimum 2 s of recording)
-
-### WiFi File Manager
-- Select **WiFi Transfer** from the main menu (requires SD card)
-- The TFT shows a **split-screen pairing display**: text credentials on the left (SSID, password, IP) and a **scannable QR code** on the right
-  - **Phone users:** point your camera at the QR code — iOS and Android recognise the `WIFI:` URI format and offer a one-tap "Connect to WiFi" prompt, no password typing needed
-  - **PC/laptop users:** connect manually to the network shown on screen. By default it is `ESP32-Camera`, an **open network** (no password)
-- Navigate to `http://192.168.4.1` — tabbed interface: **Photos** and **Videos** tabs, each sorted **newest-first** with file count badges
-- Both photos and videos display thumbnail previews; video thumbnails are extracted from frame ~1.2 s into the clip
-- The camera keeps decoded gallery thumbnails in a hidden `/.thumbs` folder on the SD card (~13 KB per file) so the gallery opens fast; it is rebuilt automatically and can be deleted safely
-- Downloads include a `Content-Length` header so the browser shows a progress bar with percentage
-- **Bulk delete:** tap **☑ Select** to enter selection mode, check individual files, then **Delete Selected (N)** — a single confirmation before deleting
-- **Delete all:** tap **⚠ Delete All** to remove every file in the current tab (Photos or Videos) with one confirmation
-- **WiFi settings** (collapsible section at the bottom of the page): change the network name (1–32 characters) and set a password (8–63 characters, or empty for an open network). They are saved in NVS; after saving, the network restarts and you have to reconnect. **Settings → Reset WiFi** on the camera restores the defaults (`ESP32-Camera`, open)
-- **Clock sync:** opening the page sends the phone/PC time to the camera. From then on, until it is powered off (there is no RTC), photos get that date in EXIF and files get it as their modification time. Before syncing, EXIF uses the firmware build date
-- The API only accepts root-level `.jpg` / `.avi` file names (no paths)
-- Press the encoder click/long to exit WiFi mode and resume camera
+- **Long press** (> 1 s) of the shutter button, or **hold** the on-screen shutter for 1 s, to start
+- Records MJPEG (480×320) + PCM audio to `/vid_N.avi`, paced at 10 FPS
+- While recording, the preview shrinks to 240×160 and is refreshed for 1 of every 3 frames so the SD card gets the shared SPI bus. The elapsed time (HH:MM:SS) with a blinking red dot shows under the preview, the on-screen shutter becomes a red stop square, and MENU is inactive. The LED blinks at 1 Hz (or stays on as a video light if Flashlight is enabled)
+- **Press the shutter again** (or tap the red square) to stop; minimum 2 s of recording. The screen then shows "VIDEO SAVED #N"
 
 ### SD Card Status
-- **Green dot** (bottom-right) = SD ready
+- **Green dot** (viewfinder column) = SD ready
 - **Red dot** = card missing, full, or error
-- Recording auto-stops if card is removed or full
+- Recording auto-stops if the card is removed or full
 
-### Menu System
-- **Encoder click** from Idle → Main Menu
-- **Turn** (CW / CCW) to highlight an option, **click** to select
-- **Long press** at any level = go back (universal)
-- Menu items: **Gallery**, **WiFi Transfer**, **Settings**, **Timelapse**, **Slideshow**; the header back button (also reachable by turning the encoder past Slideshow) returns to the viewfinder
+### Main Menu
+- Five tiles: **Gallery**, **WiFi Transfer**, **Settings**, **Timelapse**, **Slideshow**. Tap a tile, or turn the encoder to highlight and click.
+- Gallery, WiFi Transfer, Timelapse and Slideshow need an SD card ("SD REQUIRED!" otherwise); Settings does not.
+- The header **<** button (or long press) returns to the viewfinder.
 
 ### Gallery (Photos & Videos)
-- Select "Gallery" from the main menu → Gallery type selector (Photos / Videos)
-- **CW / CCW** to switch between types, **click** to enter
-- **Grid View (4×3 thumbnails):**
-  - CW/CCW to move cursor between cells; wraps to next/previous page automatically
-  - Page indicator in header shows "Photos 2/5" or "Videos 1/3"
-  - **Click** to drill down to the full-screen detail view
-  - **Long press** to go back to gallery type selector
-- **Photo Detail View:** shows full-size photo (1280×720 scaled), filename, file size; CW/CCW to browse photos; click → delete dialog; long press → back to grid
-- **Video Detail View:** shows thumbnail + play icon + filename + file size; CW/CCW to browse; click → play video; long press → back to grid
-- **During Video Playback:** plays at accurate real-time speed (frame timing from AVI header); click to pause/resume, long press to stop → delete dialog
-- **File Deletion:** Confirmation dialog with Cancel/Delete before removing from SD; after deletion returns to grid view
-- **Shutter button** exits any menu/gallery state immediately (emergency exit)
-
-### Taking a Photo — Self-Timer
-- Open **Settings → Self Timer** and choose 3s, 5s, or 10s (default: Off)
-- Press the shutter button — the screen shows a large digit countdown with LED blink cues
-- LED blinks slowly for the first N-1 seconds, then rapidly in the final second (classic camera cue)
-- **Press shutter again at any time** to cancel the countdown
-- At 0 the photo is taken automatically via the normal HD capture path
+- **Gallery** opens a selector with two large tiles: **Photos** and **Videos**.
+- **Grid (4×3 thumbnails per page):** tap a thumbnail to open it. **Prev / Next** buttons (or a horizontal swipe) change page; the footer shows "page / pages". With the encoder, turning moves the cursor and rolls over to the next / previous page; click opens the item.
+- **Photo view:** header shows "n / N", the photo is scaled below it, and the footer shows file name and size. Tap the left / right side or swipe for previous / next (encoder: turn). **Delete** in the header (encoder: click) opens the confirmation. **<** or long press returns to the grid.
+- **Video view:** same layout, with a play button on the thumbnail. Tap the centre (encoder: click) to play. **Delete** in the header deletes the video (touch only; the encoder click plays).
+- **Video playback:** silent (the audio is in the file but is not played on the device). Frame timing comes from the AVI header (`microSecPerFrame`). The right column shows time and frame counter, a pause / play button and **STOP**. Tap elsewhere or click the encoder to pause / resume; **STOP**, **<** or long press stops and returns to the video view.
+- **Delete confirmation:** large **Cancel** and **Delete** buttons (encoder: turn to choose, click to confirm, long press cancels). After deleting you return to the grid.
+- Thumbnails are cached on the SD card in a hidden `/.thumbs` folder (about 13 KB per file, rebuilt automatically, safe to delete) so the grid opens quickly.
 
 ### Camera Settings
-- Select "Settings" from the main menu
-- **CW / CCW** to browse the 17 parameters (scrollable list)
-- **Click** to enter edit mode (highlighted row turns yellow)
-- **CW / CCW** to adjust the value within its valid range
-- **Click** to confirm and save to NVS
-- **Long press** in edit mode cancels the change
-- **Long press** in browse mode returns to the main menu
-- Available settings: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi, Touch Calib (ILI9488 only)
-- **Photo Quality:** Normal / High / Best (default Best). Applies to every photo (shutter and timelapse). Measured HD photo sizes: Normal ~30 KB, High ~37 KB, Best ~59 KB, all saved in ~0.15 s. Video uses a fixed JPEG quality and records at a steady 10 FPS (the preview while recording shows 1 of every 3 frames so the SD card gets the shared SPI bus).
-- **Reset Counter:** Resets the photo and video file counters in NVS to 0. Uses a two-step confirm (No / YES) to prevent accidental resets. After confirming, a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera will skip over existing filenames automatically, but gallery display will be out of order until the SD is clean)
+- Select **Settings** from the main menu. The list shows 4 rows at a time; use the **▲ / ▼** buttons or swipe up / down to scroll a page (encoder: turn).
+- **Tap a row** (encoder: click) to edit it. The row turns yellow with large **−** / **+** buttons (encoder: turn). **OK** in the header, a tap on the row name, or an encoder click confirms and saves to NVS. **<** or a long press cancels the edit and restores the saved value.
+- Leaving the list with **<** or a long press (when not editing) saves and returns to the main menu.
+- The 17 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi, Touch Calib
+- **Photo Quality:** Normal / High / Best (default Best). Applies to every photo (shutter and timelapse). Measured HD photo sizes: Normal ~30 KB, High ~37 KB, Best ~59 KB, all saved in ~0.15 s. Video uses a fixed JPEG quality (12).
+- **TL Interval:** 5, 10, 15, 30 s, 1, 2, 5, 10 min. **Rec Limit:** off, 30 s, 1, 2, 5, 10, 15 min (even when off, a recording stops by itself at ~15 min, when the AVI index tables are full). **Self Timer:** off, 3, 5, 10 s. **Slide Interval:** 3, 5, 10 s.
+- **Reset Counter:** resets the photo and video file counters in NVS to 0, with a two-step confirm (No / YES). Afterwards a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera skips existing filenames automatically, but the gallery order will be wrong until the SD is clean).
+- **Reset WiFi:** restores the default network (`ESP32-Camera`, open), with the same No / YES confirm.
+- **Touch Calib:** starts the four-point calibration immediately. Cancel with a long encoder press; it also times out after 20 s without a touch.
+
+### Self-Timer
+- Open **Settings → Self Timer** and choose 3, 5 or 10 s (default: Off)
+- Press the shutter (or tap the on-screen shutter): the screen shows a large countdown digit (red in the last second) with LED blink cues
+- The LED blinks slowly until the last second, then rapidly (classic camera cue)
+- **Tap anywhere or press the shutter** to cancel
+- At 0 the screen shows "CLICK!" and the photo is taken through the normal HD capture path
+
+### Timelapse Mode
+- Select **Timelapse** from the main menu (requires SD card)
+- The camera switches to HD mode and captures a photo at each configured interval
+- The screen shows the countdown to the next capture, photo count, interval and elapsed time, with **Pause / Resume** and **Stop** buttons
+- Encoder click = pause / resume; encoder long press, **Stop**, **<** or the shutter button stops and **returns to the main menu**
 
 ### Slideshow Mode
 - Select **Slideshow** from the main menu (requires SD card with at least one photo)
-- Photos cycle full-screen automatically at the configured interval (Settings → Slide Interval: 3s / 5s / 10s)
-- Header bar shows current position (e.g. "Slideshow 2 / 8") and filename
-- **Encoder click** — pause / resume (two-bar indicator appears top-left when paused)
-- **Encoder long press** — exit to main menu
-- **Shutter short press** — emergency exit to idle viewfinder
-- **Shutter long press** — exit slideshow and immediately start video recording
+- Photos cycle full-screen at the configured interval (Settings → Slide Interval: 3 / 5 / 10 s); the top-right shows "n / N" and the footer the file name
+- **Tap or encoder click** = pause / resume (a pause icon appears). **Swipe** left / right = next / previous photo
+- **<** or encoder long press = exit to the main menu
+- **Shutter short press** = exit to the viewfinder; **shutter long press** = exit and start recording
 
-### Timelapse Mode
-- Select "Timelapse" from the main menu (requires SD card)
-- Camera switches to HD mode; captures photos at the configured interval
-- TFT shows countdown to next capture, photo count, and elapsed time
-- **Click** the encoder to pause/resume
-- **Long press** the encoder or **press shutter** to stop → returns to idle
+### WiFi File Manager
+- Select **WiFi Transfer** from the main menu (requires SD card)
+- The screen shows **two QR codes** side by side:
+  1. **Join network:** a `WIFI:` QR code. iOS and Android offer a one-tap "Connect to WiFi" prompt, no password typing needed. The network name and password (or "Open network, no password") are written under it.
+  2. **Open portal:** a QR code with the portal URL, `http://192.168.4.1`, written below it.
+- By default the network is `ESP32-Camera`, an **open network** (no password). **PC/laptop users** can also connect manually.
+- Browse to `http://192.168.4.1`: a tabbed interface with **Photos** and **Videos** tabs, each sorted **newest-first** with file count badges
+- Both photos and videos show thumbnail previews; video thumbnails come from the frame ~1.2 s into the clip
+- Downloads include a `Content-Length` header so the browser shows a progress bar
+- **Bulk delete:** tap **☑ Select**, check individual files, then **Delete Selected (N)** with a single confirmation
+- **Delete all:** tap **⚠ Delete All** to remove every file in the current tab with one confirmation
+- **WiFi settings** (collapsible section at the bottom of the page): change the network name (1–32 characters) and set a password (8–63 characters, or empty for an open network). They are saved in NVS; after saving, the network restarts and you have to reconnect. **Settings → Reset WiFi** on the camera restores the defaults
+- **Clock sync:** opening the page sends the phone/PC time to the camera. Until it is powered off (there is no RTC), photos get that date in EXIF and files get it as their modification time. Before syncing, EXIF uses the firmware build date
+- The API only accepts root-level `.jpg` / `.avi` file names (no paths)
+- Exit with the header **<** button (encoder click or long press). You return to the main menu. The touch panel ignores other taps here so a stray touch does not drop the connection.
 
 ---
-### Source Code Structure
+
+## Source Code Structure
 
 | File | Responsibility |
 |---|---|
-| `shared.h` | Common includes, defines, structs, enums, extern declarations, prototypes |
-| `display_config.h` | ILI9488 + XPT2046: TFT and touch pins, LGFX class, screen geometry, full-screen / legacy-window switch |
+| `shared.h` | Common includes, defines, structs, enums, layout constants and rectangles, extern declarations, prototypes |
+| `display_config.h` | ILI9488: TFT and touch pins, LGFX class, screen geometry (480×320), `initDisplay()` |
+| `ui_widgets.cpp` | Shared UI drawing: header with back button, tiles, small buttons, arrows, info line |
 | `touch_input.cpp` | Touch (XPT2046): polling task, gestures, mapping to encoder events per screen, calibration |
-| `main.cpp` | setup/loop, FreeRTOS tasks (capture, display, recorder, input, SD monitor), ISRs, camera/mic init |
+| `main.cpp` | setup/loop, FreeRTOS tasks (capture, display, recorder, input, SD monitor), ISRs, camera/mic init, photo, timelapse, self-timer |
 | `avi_writer.cpp` | AVI file creation: startAVI, writeAVIFrameFromBuf, writeAVIAudioChunk, endAVI |
 | `wifi_server.cpp` | WiFi AP (credentials in NVS) + async web server with tabbed HTML file manager, WiFi settings and clock sync |
-| `gallery.cpp` | On-device gallery: photo/video browsing, AVI frame extraction, video playback |
+| `gallery.cpp` | On-device gallery: photo/video browsing, thumbnails, AVI frame extraction, video playback, slideshow |
 | `settings.cpp` | Camera settings: NVS load/save, applySettings, settings & main menu UI |
-| `qr_render.cpp` | WiFi pairing screen: QR code generation (WIFI: URI) + split-screen TFT layout |
+| `qr_render.cpp` | WiFi pairing screen: two QR codes (join network, open portal) and their text |
 | `exif_writer.cpp` | EXIF APP1 block built at boot and injected into every JPEG (date patched from the system clock when set) |
 
+---
 
 ## Technical Details
 
@@ -291,15 +278,15 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 |---|---|---|---|
 | Format | RGB565 | JPEG | JPEG |
 | Resolution | QVGA 320×240 | HD 1280×720 | HVGA 480×320 |
-| Target FPS | ~15 (camera-limited) | — | 10 (paced) |
-| JPEG Quality | — | Settings → Photo Quality (Best 4 / High 8 / Normal 12) | 12 |
+| Target FPS | ~14.8 (camera-limited) | - | 10 (paced) |
+| JPEG Quality | - | Settings → Photo Quality (Best 4 / High 8 / Normal 12) | 12 |
 | Camera XCLK | 24 MHz | 24 MHz | 24 MHz |
 
 ### A/V Synchronisation
 
 - Video frames are paced to exactly `TARGET_FPS` (10) in the capture task.
-- Each video frame is followed by **all** the audio captured since the previous one (variable-size chunk, no zero padding — padding caused audible pops).
-- At the end, the video rate in the AVI header (`rate/scale` with 1/1000 fps resolution, and `microSecPerFrame`) is derived from the audio duration, so both streams last exactly the same.
+- Each video frame is followed by **all** the audio captured since the previous one (variable-size chunk, no zero padding, because padding caused audible pops). Audio is 16 kHz mono 16-bit PCM from the PDM microphone.
+- At the end, the video rate in the AVI header (`rate/scale` with 1/1000 fps resolution, and `microSecPerFrame`) is derived from the audio duration, so both streams last the same.
 - I2S DMA ring: 32 × 320 bytes = 320 ms, enough to ride out SD write stalls.
 - While recording, the on-screen preview shows 1 of every 3 frames (`REC_PREVIEW_EVERY`) so the SD card gets the shared SPI bus; this took recording from ~5 to ~10 FPS.
 
@@ -309,6 +296,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 |---|---|---|
 | Photo | `/hd_pic_N.jpg` | NVS (`cnt` namespace) |
 | Video | `/vid_N.avi` | NVS (`cnt` namespace) |
+| Gallery thumbnail | `/.thumbs/<file>.t` | - (photos: built when taken; videos: on first view; rebuilt if missing or stale) |
 
 ### FreeRTOS Task Architecture
 
@@ -322,18 +310,10 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 | taskCapture | 1 | 6 | 8 KB | Camera capture, state transitions, display/recorder buffer copy |
 
 **Synchronisation primitives:**
-- `spiMutex` — serialises all SPI bus access (TFT, SD and touch share `SPI2_HOST`)
-- `std::atomic<int>` — dispWriteSlot, dispReadSlot, dispRendering (inter-core display state)
-- `recFrameQueue` — decouples capture from SD write (3-slot PSRAM pool)
-- `recPoolFree` semaphore — backpressure: slows capture when SD is slow
-
----
-
-## Assembly & Power Notes
-
-Components are soldered on perfboard, powered by a 3.7 V 18650 Li-ion cell.
-
-> **Important:** When powered via the battery connector, the XIAO's 5 V pin is disabled. Connect the **TFT VCC and LED to 3.3 V** to ensure correct operation on battery power.
+- `spiMutex` serialises all SPI bus access (TFT, SD and touch share `SPI2_HOST`)
+- `std::atomic<int>` for dispWriteSlot, dispReadSlot, dispRendering (inter-core display state)
+- `recFrameQueue` decouples capture from SD write (3-slot PSRAM pool)
+- `recPoolFree` semaphore: backpressure that slows capture when the SD is slow
 
 ---
 
@@ -342,8 +322,10 @@ Components are soldered on perfboard, powered by a 3.7 V 18650 Li-ion cell.
 | Symptom | Check |
 |---|---|
 | "Cam init error" in serial | USB power ≥ 500 mA; OV2640 ribbon cable seated |
-| Inverted colours on TFT | Toggle `pcfg.invert` in `initCamera()` |
-| SD not detected | FAT32 format; < 32 GB recommended; check GPIO 21 CS |
+| Blank / white screen | Check CS, DC, MOSI, SCK; RESET must go to 3V3; VCC and LED to 3V3 (try the module's J1 jumper if it stays dark) |
+| Inverted colours, or red and blue swapped | Flip `pcfg.invert` / `pcfg.rgb_order` in `src/display_config.h` |
+| SD not detected or fails when the TFT is connected | FAT32 format; < 32 GB recommended; make sure the TFT **SDO is not connected**; GPIO 21 is the SD CS |
+| Touch lands in the wrong place or does nothing | Run the calibration (hold MENU 3 s, or Settings → Touch Calib); check T_CS (D2), T_DO (D9) |
 | AVI won't play | Use VLC; some players don't support MJPEG in AVI |
 | Green / overexposed viewfinder after long use | Every 30 s in IDLE a watchdog re-applies the sensor settings and restarts AEC/AGC/AWB (no camera re-init). If the tint persists, enter and exit the menu (this re-inits the camera) and report it: the watchdog can go back to a full re-init |
 
@@ -365,4 +347,4 @@ Measured on the ILI9488 build (details and methodology in [`docs/PERFORMANCE.md`
 
 ## License
 
-MIT License — see `LICENSE` for details.
+MIT License. See `LICENSE` for details.

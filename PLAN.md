@@ -21,7 +21,7 @@
 
 **Al flashear**
 - [x] Elegir el entorno `ili9488` (barra de VS Code, o `pio run -e ili9488 -t upload`).
-- [x] Abrir el monitor serie a 115200. Al arrancar debe aparecer `[TFT] Display: ILI9488 3.5in (480x320 panel, UI 320x240)`.
+- [x] Abrir el monitor serie a 115200. Al arrancar debe aparecer `[TFT] Display: ILI9488 3.5in (480x320 panel, drawing 480x320)`.
 
 **Qué verificar**
 - [x] La interfaz se ve centrada, con el borde negro limpio (sin basura en los bordes). (2026-11-28)
@@ -79,10 +79,10 @@ Primero solo la pantalla; el touch va en el punto 8.
 
 **✅ Implementado (2026-11-27), pendiente de prueba en hardware:**
 - `src/display_config.h` (nuevo): pines del TFT, clase `LGFX` por pantalla y constantes `SCREEN_W/H` y `UI_W/H`. Es el único lugar con `#if` de pantalla.
-- `platformio.ini`: entornos `ili9488` (por defecto) y `st7789`.
-- Estrategia A: en el ILI9488, la UI de 320×240 se dibuja en una **ventana centrada** (un offset del panel en LovyanGFX), con borde negro. No se tocó ninguna coordenada de la UI.
-- SPI del ILI9488 a 40 MHz (el ST7789 sigue a 80 MHz).
-- README: tabla de cableado del ILI9488.
+- `platformio.ini`: entornos `ili9488` (por defecto) y `st7789` (el `st7789` se quitó después; ver más abajo).
+- Estrategia A (primera versión, ya reemplazada por el rediseño B): en el ILI9488, la UI de 320×240 se dibujaba en una **ventana centrada** (un offset del panel en LovyanGFX), con borde negro.
+- SPI del ILI9488 a 40 MHz.
+- README: tablas de cableado del ILI9488 (hoy en la sección "Wiring").
 - Los dos entornos compilan.
 
 **A verificar en la placa:**
@@ -199,22 +199,22 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 - No hace falta `CLAUDE.md`: Claude Code lee `AGENTS.md` solo cuando no existe un `CLAUDE.md`. Si alguna vez se agrega uno, tiene que empezar con `@AGENTS.md`.
 
 ## 7. Otros temas detectados
-- [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. Falta actualizarlo con la pantalla nueva y el touch.
+- [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. El 2026-11-28 se reescribió con la pantalla nueva, el touch y el cableado en tablas (sección "Wiring").
 - [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
 
-## 8. Interfaz touch + rotary encoder — ✅ implementado (2026-11-28), sin probar en hardware
+## 8. Interfaz touch + rotary encoder — ✅ implementado y probado el touch (2026-11-28); el encoder y el shutter físico siguen sin probar
 **Decisiones:**
 - [x] Encoder y touch **a la vez**. Para tener `T_CS` se liberó **GPIO 3**: el RESET del ILI9488 va a 3.3 V y la pantalla se resetea por software (SWRESET + init de nuevo en `initDisplay()`). `T_IRQ` no se conecta: el touch se lee por polling cada 20 ms.
-- [x] Se hizo sobre la UI actual de 320×240 (antes del rediseño B). Cuando se rediseñe, hay que mover las zonas de `translateTouch()` junto con cada layout.
+- [x] Se hizo primero sobre la UI de 320×240; con el rediseño B (480×320) las zonas de `translateTouch()` se movieron junto con cada layout (usa los mismos rectángulos de `shared.h`).
 - (Al principio era solo para `ili9488`; el 2026-11-28 se quitó el soporte del ST7789.)
 
 **Diseño (`src/touch_input.cpp`):**
 - [x] Capa única: `taskTouch` convierte el touch en gestos y los pone en `inputEventQueue`. `taskInput` traduce cada tap/swipe a los eventos del encoder de esa pantalla (`translateTouch()`) y los procesa con la misma máquina de estados (`handleNavEvent()`, extraída de `taskInput` sin cambios de lógica).
 - [x] Mantener presionado (>600 ms) = long press del encoder = "atrás" universal. Botón **<** arriba a la izquierda en los menús.
-- [x] Tocar el viewfinder = shutter físico (tap = foto, 1 s = grabar; durante la grabación o el self-timer, tocar en cualquier lado = parar/cancelar). La barra de abajo tiene **MENU**.
-- [x] Calibración de 4 puntos con ajuste afín por mínimos cuadrados (resuelve ejes invertidos/cambiados), en NVS (`touch`/`cal`). Settings → **Touch Calib** (fila 16).
+- [x] Tocar el **botón de disparo en pantalla** = shutter físico (tap = foto, 1 s = grabar; durante la grabación, tocar el cuadrado rojo = parar; durante el self-timer, tocar en cualquier lado = cancelar). Tocar el preview no hace nada. La columna derecha tiene también **MENU**.
+- [x] Calibración de 4 puntos con ajuste afín por mínimos cuadrados (resuelve ejes invertidos/cambiados), en NVS (`touch`/`calp`, en coordenadas del panel; la vieja `cal` de la ventana 320×240 se convierte sola). Settings → **Touch Calib** (id 16, última fila).
 - [x] Shutter físico sin cambios.
-- Pantallas: menú (tocar celda), selector de galería, grilla (miniatura, `<<`/`>>` o swipe para paginar), detalle de foto/video (tercios: anterior / acción / siguiente), confirmación de borrado, settings (tocar fila; al editar: tercio izquierdo −, derecho +, centro OK; swipe para scroll), WiFi (tocar la franja "Press to exit"), reproducción/slideshow/timelapse (tap = pausa, mantener = salir).
+- Pantallas (zonas en `translateTouch()` y los rectángulos de `shared.h`): menú (tocar tile), selector de galería (dos tiles), grilla (miniatura, botones Prev/Next o swipe para paginar), detalle de foto/video (zonas laterales: anterior / siguiente; botón Delete en el encabezado; centro = reproducir en video), confirmación de borrado (botones Cancel / Delete), settings (tocar fila; al editar: botones − / + y OK en el encabezado; ▲/▼ o swipe vertical para scroll), WiFi (solo el botón atrás), reproducción (botones pausa y STOP en la columna derecha; tocar en otro lado = pausa), slideshow (tap = pausa, swipe = anterior/siguiente, atrás = salir), timelapse (botones Pause / Stop), self-timer (tocar en cualquier lado = cancelar).
 
 **A verificar en la placa:**
 - [x] Cablear: T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar, **RESET de la pantalla→3.3 V**.

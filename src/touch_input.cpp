@@ -274,7 +274,7 @@ void initTouch() {
 // ================= GESTURE -> ENCODER EVENTS =================
 // Called from taskInput only (it owns the menu state), so it may update the
 // selection variables directly before emitting the equivalent encoder event.
-// Hit areas mirror the layouts in settings.cpp / gallery.cpp (320x240 UI).
+// Hit areas use the same rectangles as the layouts (UiRect / *Rect() in shared.h).
 
 static void notifyRedraw() {
   galleryNeedsRedraw = true;

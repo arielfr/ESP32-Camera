@@ -128,11 +128,10 @@ inline int photoQualityLevel(int q) {
 #define AUDIO_REC_BUF_SIZE       8192
 
 // ================= VIDEO / AUDIO TIMING =================
-// A single constant for declared FPS keeps the AVI header, the audio chunk
-// size, and the I2S DMA geometry all in sync with each other.
+// Recording is paced to TARGET_FPS (taskCapture). Audio chunks are variable-size
+// (all audio captured since the previous frame) and endAVI() derives the video
+// rate from the audio duration, so audio and video stay in sync (AGENTS rule 4).
 #define TARGET_FPS               10
-#define AUDIO_SAMPLES_PER_FRAME  (AUDIO_SAMPLE_RATE / TARGET_FPS)   // 1600 samples
-#define AUDIO_BYTES_PER_FRAME    (AUDIO_SAMPLES_PER_FRAME * 2)      // 3200 bytes
 
 // ================= AVI CAPACITY =================
 // Pre-sized for max ~15 min @ 10 FPS. Allocated once at boot to avoid PSRAM fragmentation.

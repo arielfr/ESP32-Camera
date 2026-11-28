@@ -980,7 +980,7 @@ static void handleNavEvent(const InputEvent &ev) {
 // Encoder ISRs push CW/CCW/CLICK/LONG directly; shutter button is polled here.
 //
 // State machine:
-//   IDLE -> ENC_CLICK -> MENU_MAIN -> (Gallery | WiFi | Settings | Exit)
+//   IDLE -> ENC_CLICK -> MENU_MAIN -> (Gallery | WiFi | Settings | Timelapse | Slideshow | back)
 //   ENC_LONG = universal "go back one level"
 //   SHUTTER short = photo (IDLE), stop recording, or emergency exit from any menu
 //   SHUTTER long  = start recording (from IDLE or any menu — auto-exits first)

@@ -24,7 +24,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 ## Mapa del código (`src/`)
 | Archivo | Rol |
 |---|---|
-| `shared.h` | **Punto de entrada.** Includes, pines (salvo TFT), constantes, `AppState`, `InputEvent`, structs, `extern` y prototipos compartidos. |
+| `shared.h` | **Punto de entrada.** Includes, pines (salvo TFT y touch, que están en `display_config.h`), constantes, rectángulos de layout, `AppState`, `InputEvent`, structs, `extern` y prototipos compartidos. |
 | `display_config.h` | **Único lugar con código específico del panel.** Pines TFT y touch, clase `LGFX`, `SCREEN_W/H` (480×320), `UI_W/H` (tamaño del preview, 320×240) e `initDisplay()`. |
 | `main.cpp` | `setup()`, tareas FreeRTOS, ISRs del encoder, init de cámara y micrófono, máquina de estados del input (`handleNavEvent`), viewfinder, foto HD, timelapse, self-timer. |
 | `settings.cpp` | `CameraSettings` en NVS, `applySettings()`, UI del menú principal y de los settings. |
@@ -36,12 +36,12 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
 
-Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.
+Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (STL de la carcasa del hardware original), `images/` (fotos de la carcasa y diagrama de conexiones del hardware original, ya no referenciados en el README) y `connections.fzz` (diagrama Fritzing del original). No son código.
 
 ## Arquitectura
 - **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input y monitor de SD en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
 - **Estado global:** `appState` (`enum AppState`). Todas las tareas actúan según el estado; el que lo cambia es el input.
-- **Input:** las ISRs, el polling del shutter y `taskTouch` generan `InputEvent` en `inputEventQueue`; `taskInput` los consume. La lógica de cada pantalla está en `handleNavEvent()` y solo entiende eventos del encoder: el touch se traduce con `translateTouch()` (que replica la geometría de cada layout; si cambiás un layout, actualizá sus zonas). Tocar el viewfinder actúa como el shutter físico (`touchShutterDown`).
+- **Input:** las ISRs, el polling del shutter y `taskTouch` generan `InputEvent` en `inputEventQueue`; `taskInput` los consume. La lógica de cada pantalla está en `handleNavEvent()` y solo entiende eventos del encoder: el touch se traduce con `translateTouch()` (que replica la geometría de cada layout; si cambiás un layout, actualizá sus zonas). Tocar el botón de disparo en pantalla actúa como el shutter físico (`touchShutterDown`); tocar el preview no hace nada.
 - **Video:** `taskCapture` → pool en PSRAM → `recFrameQueue` → `taskRecorder` escribe el AVI en la SD junto con el audio I2S. `recPoolFree` aplica backpressure.
 - **Display:** doble buffer ping-pong entre captura y display, coordinado con `std::atomic`.
 - **Pantalla:** todas las pantallas usan el panel completo de 480×320. La geometría (rectángulos `UiRect`, constantes `VF_*`, `*_BTN`, `*Rect()`) está en `shared.h` y la usan tanto el dibujo como `translateTouch()`, para que no se desincronicen. Los componentes comunes (encabezado con botón atrás, tiles, botones) están en `ui_widgets.cpp`. Botones de tamaño dedo (≥ ~60 px). Las pantallas de cámara tienen el preview de 320×240 a la izquierda y una columna de botones a la derecha; `taskDisplay` la redibuja al volver a la cámara desde otra pantalla.
@@ -54,7 +54,7 @@ Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `
 5. **Memoria:** los buffers grandes van en PSRAM (`ps_malloc`) y se reservan una vez en el boot. Nada de allocs grandes en los loops de las tareas.
 6. **Estado compartido entre núcleos:** usar `std::atomic` o primitivas FreeRTOS.
 7. **Agregar un estado:** sumarlo a `AppState` y manejarlo en `taskInput`, `taskDisplay` y `taskCapture`. El shutter corto siempre tiene que poder volver a IDLE (`emergencyExitToIdle`).
-8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_COUNT`. Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
+8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_COUNT` (y `SETTINGS_ORDER`: los ids nuevos van al final; el orden en pantalla lo da esa tabla). Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
 9. **Agregar un ítem al menú principal:** actualizar `MENU_MAIN_ITEMS`.
 10. Si cambiás el formato de AVI o EXIF, mantené consistentes los offsets y tamaños, y verificá el archivo resultante (VLC, `exiftool`, MediaInfo).
 
