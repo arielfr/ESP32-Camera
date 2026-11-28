@@ -10,7 +10,7 @@ void loadCameraSettings() {
   camSettings.wb_mode       = p.getInt("wb",     0);
   camSettings.special_effect = p.getInt("fx",    0);
   camSettings.hmirror       = p.getInt("hmirr",  1);
-  camSettings.vflip         = p.getInt("vflip",  0);
+  camSettings.vflip         = p.getInt("vflip",  1);
   // Snap to one of the Photo Quality levels (older firmware stored any 4..63)
   camSettings.jpeg_quality  = PHOTO_QUALITY_LEVELS[photoQualityLevel(
                                 p.getInt("jpgq", PHOTO_JPEG_QUALITY_DEFAULT))];
@@ -19,7 +19,21 @@ void loadCameraSettings() {
   camSettings.flashlight_on      = p.getInt("flash", 0);
   camSettings.selftimer_seconds  = p.getInt("stimer", 0);
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
+  const bool vflipMigrated = p.getBool("vflipmig", false);
   p.end();
+
+  // One-time migration: the camera is now mounted upside down and V Flip defaults
+  // to on, but boards that already saved settings kept vflip = 0. Turn it on once;
+  // the marker makes a later Settings > V Flip change stick.
+  if (!vflipMigrated) {
+    camSettings.vflip = 1;
+    Preferences w;
+    w.begin("cam", false);
+    w.putInt("vflip", 1);
+    w.putBool("vflipmig", true);
+    w.end();
+    Serial.println("[NVS] V Flip set to on (one-time migration).");
+  }
   Serial.println("[NVS] Camera settings loaded.");
   if (DEBUG_PERF) {
     Serial.printf("[NVS] bright %d contr %d sat %d ae %d wb %d fx %d hmirr %d vflip %d jpgq %d\n",

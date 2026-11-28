@@ -26,7 +26,7 @@ volatile AppState appState = STATE_IDLE;
 EventGroupHandle_t appEvents;
 QueueHandle_t inputEventQueue = NULL;
 SDStatus globalSDState = {false, false, "NO CARD"};
-CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 0, 12, 10, 0, 0, 0, 5 };
+CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 0, 5 };
 camera_config_t config;
 int pictureNumber = 0;
 TaskHandle_t sdMonitorHandle = NULL;

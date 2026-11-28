@@ -345,7 +345,7 @@ struct CameraSettings {
   int wb_mode;             // 0=Auto 1=Sunny 2=Cloudy 3=Office 4=Home
   int special_effect;      // 0=None 1=Neg 2=Gray 3=Red 4=Green 5=Blue 6=Sepia
   int hmirror;             // 0/1      (default: 1)
-  int vflip;               // 0/1      (default: 0)
+  int vflip;               // 0/1      (default: 1, the camera is mounted upside down)
   int jpeg_quality;        // photos (HD + timelapse): one of PHOTO_QUALITY_LEVELS (default 4 = Best)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
