@@ -124,7 +124,7 @@ Primero solo la pantalla; el touch va en el punto 8.
   - [x] SD a más de 20 MHz: descartado (decisión del usuario; ganancia chica, riesgo de corromper la SD).
   - [x] Caché de miniaturas en PSRAM (página ya vista 4,45 s → 52 ms). **Se quitó después** (decisión del usuario): con las miniaturas guardadas en la SD ya no hacía falta y liberó ~1,5 MB de PSRAM. Ahora la miniatura de una foto se genera al sacarla (~0,44 s, durante el cartel) y las del timelapse al guardarlas. Mediciones completas en `docs/PERFORMANCE.md`.
   - [x] Primera carga medida (`DEBUG_PERF`): fotos ~300 ms de decodificación por miniatura (tjpgd recorre todo el JPEG aunque reduzca a 1/8), videos ~178 ms de lectura (recorrer los chunks hasta el frame 12). Arreglos: `extractAVIFrame` usa el índice `idx1` (lectura 178 → ~70 ms, con fallback al recorrido) y las miniaturas se guardan en `/.thumbs/<archivo>.t` (12,7 KB, se valida con el tamaño del original, se borran con el archivo). Resultado tras reiniciar: página de fotos 4,3 s → **0,43 s**, de videos 3,7 s → **0,47 s**; la primera vez que se ve un archivo cuesta ~70 ms más (se guarda la miniatura).
-  - [ ] (Opcional) Decodificador JPEG más rápido (p. ej. JPEGDEC) para la primera vista.
+  - [x] Decodificador JPEGDEC (2026-11-28): foto 1,33 → 0,71 s, video a velocidad real saltando frames, miniaturas de video al cortar la grabación y miniaturas livianas en el portal. Detalle en `docs/PERFORMANCE.md`.
   - [ ] Menos frames de calentamiento de la foto (hoy 15 ≈ 1,2 s): riesgo de exposición sin estabilizar.
 - [ ] Hubo **un reinicio inesperado** en modo WiFi (no se repitió). Ahora el arranque loguea `[BOOT] Reset reason`; si vuelve a pasar, ver si fue brownout.
 

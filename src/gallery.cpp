@@ -131,13 +131,12 @@ static bool thumbDecode(const uint8_t *jpg, size_t len, bool isVideo) {
   thumbSprite.setBuffer(thumbBuf, THUMB_W, THUMB_H, 16);
   thumbSprite.fillScreen(thumbSprite.color565(30, 30, 30));
   if (!isVideo) {
-    // 1280x720 photo scaled to the cell width (106x60)
-    return thumbSprite.drawJpg(jpg, len, 0, 0, THUMB_W, THUMB_H, 0, 0, (float)THUMB_W / 1280.0f);
+    // 1280x720 photo scaled to the cell (106x60)
+    return jpegDecodeScaled(jpg, len, thumbBuf, THUMB_W, THUMB_H);
   }
   // 480x320 frame scaled to the cell height (90x60), centred, with a play icon
-  const float sc = (float)THUMB_H / 320.0f;
-  int w = (int)(480 * sc);
-  bool ok = thumbSprite.drawJpg(jpg, len, (THUMB_W - w) / 2, 0, w, THUMB_H, 0, 0, sc);
+  const int w = THUMB_H * 480 / 320;
+  bool ok = jpegDecodeScaled(jpg, len, thumbBuf + (THUMB_W - w) / 2, w, THUMB_H, THUMB_W);
   int cx = THUMB_W / 2, cy = THUMB_H / 2;
   thumbSprite.fillCircle(cx, cy, 12, TFT_BLACK);
   thumbSprite.fillTriangle(cx - 5, cy - 7, cx - 5, cy + 7, cx + 8, cy, TFT_CYAN);
@@ -401,13 +400,21 @@ void drawGalleryPhotoView() {
     xSemaphoreGive(spiMutex);
   }
 
+  // Decode + scale outside the SPI mutex, then push in one go
+  const int w = 435, h = 245;               // 1280x720 at 0.34, below the header
+  const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
+  uint16_t *view = jpegViewBuffer();
+  uint32_t tD = micros();
+  bool decoded = jpgLen > 0 && view && jpegDecodeScaled(jpgBuf, jpgLen, view, w, h);
+  uint32_t tDec = micros() - tD;
+
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    const float sc = 0.34f;                 // 1280x720 -> 435x245
-    const int w = (int)(1280 * sc), h = (int)(720 * sc);
-    const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
-    if (jpgLen > 0) {
-      tft.drawJpg(jpgBuf, jpgLen, x, y, w, h, 0, 0, sc);
+    if (decoded) {
+      tD = micros();
+      tft.pushImage(x, y, w, h, view);
+      if (DEBUG_PERF) Serial.printf("[PERF] photo view %s: %u B, decode %.1f ms, push %.1f ms\n",
+                                    filePath, (unsigned)jpgLen, tDec / 1000.0f, (micros() - tD) / 1000.0f);
     } else {
       tft.setFont(&fonts::FreeSansBold12pt7b);
       tft.setTextDatum(middle_center);
@@ -533,12 +540,14 @@ void drawGalleryVideoView() {
     xSemaphoreGive(spiMutex);
   }
 
+  const int w = 367, h = 245;               // 480x320 at ~0.765
+  const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
+  uint16_t *view = jpegViewBuffer();
+  bool decoded = thumbLen > 0 && view && jpegDecodeScaled(thumbBuf, thumbLen, view, w, h);
+
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    const float sc = 0.765f;                // 480x320 -> 367x245
-    const int w = (int)(480 * sc), h = (int)(320 * sc);
-    const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
-    if (thumbLen > 0) tft.drawJpg(thumbBuf, thumbLen, x, y, w, h, 0, 0, sc);
+    if (decoded) tft.pushImage(x, y, w, h, view);
 
     // Play button
     const int cx = SCREEN_W / 2, cy = MEDIA_CY, r = 40;
@@ -691,6 +700,12 @@ void playVideoOnTFT() {
   int unknownChunks = 0;
   const uint32_t playStart = millis();
   uint32_t lastStatus = 0;
+  // Playback clock: video frame k is due at clockStart + k * frameTimeMs. A frame
+  // that is already more than one frame late is skipped (not decoded), so the
+  // video plays at real speed and full size even though decoding a frame takes
+  // ~230 ms here (4:2:2 JPEG without JPEGDEC's SIMD path + scaling in PSRAM).
+  uint32_t clockStart = 0, pauseStart = 0;
+  int videoIdx = 0, skipped = 0;
 
   while (!stopped && appState == STATE_VIDEO_PLAYING) {
     // Input: click / tap = pause-resume; long press, STOP or back = stop
@@ -702,8 +717,10 @@ void playVideoOnTFT() {
         stopped = true;
       } else if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {
         paused = !paused;
+        if (paused) pauseStart = millis();
+        else if (clockStart) clockStart += millis() - pauseStart;   // the clock stops while paused
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          drawPlayerColumn(paused, frameNum);
+          drawPlayerColumn(paused, videoIdx);
           xSemaphoreGive(spiMutex);
         }
       }
@@ -714,15 +731,14 @@ void playVideoOnTFT() {
       continue;
     }
 
-    uint32_t frameStart = millis();
-
-    // ── Single mutex lock: read chunk header + data + draw ──
-    // Batching eliminates 3 extra FreeRTOS context switches per frame.
+    // ── Read the next chunk under the SPI mutex; decode a video frame outside
+    // it (JPEGDEC + scale), then take the mutex again only to push it.
     uint8_t tag[4];
     uint32_t chunkSize = 0;
     size_t bytesRead = 0;
     bool endOfData = false;
     bool drewFrame = false;  // only apply frame timing after a video frame
+    bool frameReady = false; // frameBuf holds a complete JPEG frame
 
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       bytesRead = aviFile.read(tag, 4);
@@ -738,18 +754,16 @@ void playVideoOnTFT() {
       // "00dc" = video frame (JPEG)
       else if (tag[0] == 0x30 && tag[1] == 0x30 && tag[2] == 0x64 && tag[3] == 0x63) {
         unknownChunks = 0;
-        if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
+        if (clockStart == 0) clockStart = millis();
+        const uint32_t due = clockStart + (uint32_t)videoIdx * frameTimeMs;
+        const bool late = (int32_t)(millis() - due) > (int32_t)frameTimeMs;
+        videoIdx++;
+        if (late) {
+          aviFile.seek(aviFile.position() + chunkSize);   // behind schedule: skip this frame
+          skipped++;
+        } else if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
           size_t rd = aviFile.read(frameBuf, chunkSize);
-          if (rd == chunkSize) {
-            // 480x320 frame at 2/3 -> 320x213, vertically centred in the left area
-            tft.drawJpg(frameBuf, chunkSize, 0, (SCREEN_H - 213) / 2, UI_W, 213, 0, 0, 2.0f / 3.0f);
-            frameNum++;
-            drewFrame = true;
-            if (millis() - lastStatus >= 500) {   // frame counter / time, 2 Hz
-              lastStatus = millis();
-              drawPlayerStatus(frameNum, frameTimeMs);
-            }
-          }
+          frameReady = (rd == chunkSize);
         } else {
           aviFile.seek(aviFile.position() + chunkSize);
         }
@@ -774,14 +788,42 @@ void playVideoOnTFT() {
 
     if (endOfData) break;
 
-    // Frame timing — only after rendering a video frame.
-    // Audio/unknown chunks loop back immediately with no delay so they
-    // don't double the effective per-frame interval.
-    if (drewFrame) {
-      uint32_t elapsed = millis() - frameStart;
-      if (elapsed < frameTimeMs) {
-        vTaskDelay(pdMS_TO_TICKS(frameTimeMs - elapsed));
+    if (frameReady) {
+      // 480x320 frame at 2/3 -> 320x213, vertically centred in the left area
+      const int vw = UI_W, vh = 213;
+      uint16_t *view = jpegViewBuffer();
+      uint32_t tD = micros();
+      bool decoded = view && jpegDecodeScaled(frameBuf, chunkSize, view, vw, vh);
+      uint32_t tDec = micros() - tD;
+      if (decoded && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+        tD = micros();
+        tft.pushImage(0, (SCREEN_H - vh) / 2, vw, vh, view);
+        uint32_t tPush = micros() - tD;
+        frameNum++;
+        drewFrame = true;
+        if (millis() - lastStatus >= 500) {   // frame counter / time, 2 Hz
+          lastStatus = millis();
+          drawPlayerStatus(videoIdx, frameTimeMs);
+        }
+        xSemaphoreGive(spiMutex);
+        if (DEBUG_PERF) {
+          static uint32_t accD = 0, accP = 0, n = 0;
+          accD += tDec; accP += tPush;
+          if (++n == 20) {
+            Serial.printf("[PERF] playback: decode %.1f ms + push %.1f ms per frame (%u B)\n",
+                          accD / 20000.0f, accP / 20000.0f, (unsigned)chunkSize);
+            accD = accP = n = 0;
+          }
+        }
       }
+    }
+
+    // Frame timing — only after rendering a video frame: wait until the next
+    // frame is due (never when running late). Audio/unknown chunks loop back
+    // immediately so they don't add to the frame interval.
+    if (drewFrame) {
+      int32_t wait = (int32_t)(clockStart + (uint32_t)videoIdx * frameTimeMs - millis());
+      if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait));
     }
   }
 
@@ -792,8 +834,8 @@ void playVideoOnTFT() {
   }
 
   uint32_t playMs = millis() - playStart;
-  Serial.printf("[GAL] Playback ended. Frames: %d in %u ms (%.1f fps), stopped: %d\n",
-                frameNum, playMs, playMs ? frameNum * 1000.0f / playMs : 0.0f, (int)stopped);
+  Serial.printf("[GAL] Playback ended. %d of %d frames shown (%d skipped) in %u ms (%.1f fps shown), stopped: %d\n",
+                frameNum, videoIdx, skipped, playMs, playMs ? frameNum * 1000.0f / playMs : 0.0f, (int)stopped);
 
   // Stopped or finished: back to the video detail view (Delete lives there)
   appState = STATE_GALLERY_VIDEO_VIEW;
@@ -914,11 +956,18 @@ void runSlideshow() {
         xSemaphoreGive(spiMutex);
       }
 
+      // 1280x720 at 3/8 = 480x270, full width, vertically centred. Decoded
+      // outside the SPI mutex, pushed in one go.
+      uint32_t tD = micros();
+      bool decoded = jpgLen > 0 && jpegViewBuffer() &&
+                     jpegDecodeScaled(jpgBuf, jpgLen, jpegViewBuffer(), SCREEN_W, 270);
+      if (DEBUG_PERF) Serial.printf("[PERF] slideshow %s: %u B, decode %.1f ms\n",
+                                    filePath, (unsigned)jpgLen, (micros() - tD) / 1000.0f);
+
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         tft.fillScreen(TFT_BLACK);
-        // 1280x720 at 3/8 = 480x270, full width, vertically centred
-        if (jpgLen > 0) {
-          tft.drawJpg(jpgBuf, jpgLen, 0, (SCREEN_H - 270) / 2, SCREEN_W, 270, 0, 0, 0.375f);
+        if (decoded) {
+          tft.pushImage(0, (SCREEN_H - 270) / 2, SCREEN_W, 270, jpegViewBuffer());
         } else {
           tft.setFont(&fonts::FreeSansBold12pt7b);
           tft.setTextDatum(middle_center);

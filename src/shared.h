@@ -443,6 +443,16 @@ void uiDrawInfoLine(const char *text, int cy);              // small grey centre
 void uiDrawArrowButton(const UiRect &r, bool up, bool enabled);
 void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t fg);
 
+// ================= JPEG DECODE — jpeg_view.cpp =================
+// Fast JPEGDEC decode at the best native reduction + bilinear scale to exactly
+// dstW x dstH (big-endian RGB565, ready for tft.pushImage / sprite buffers).
+// No SPI access; thread-safe. dstStride = pixels per dst row (0 = dstW).
+void jpegViewInit();                               // once at boot (allocateBuffers)
+bool jpegDecodeScaled(const uint8_t *jpg, size_t len, uint16_t *dst, int dstW, int dstH, int dstStride = 0);
+// Boot-allocated SCREEN_W x SCREEN_H output buffer for the full-screen viewers
+// (taskDisplay only: photo / video views, slideshow, playback).
+uint16_t *jpegViewBuffer();
+
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every
 // screen works with either. Touching the viewfinder acts as the shutter button.

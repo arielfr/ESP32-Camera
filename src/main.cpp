@@ -253,6 +253,7 @@ void allocateBuffers() {
   if (!avi_chunk_order) Serial.println("[ERR] avi_chunk_order alloc failed!");
 
   thumbInit();
+  jpegViewInit();
 
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
