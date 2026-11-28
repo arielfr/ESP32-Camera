@@ -1650,16 +1650,21 @@ static void taskRecorder(void *pvParameters) {
         }
       }
 
-      // Read exactly one frame's worth of audio from the I2S DMA ring buffer.
+      // Drain all the audio captured since the previous frame (variable size, no
+      // zero padding: padding to a fixed 1/TARGET_FPS s per frame produced audible
+      // pops). The AVI audio stream is timed by its sample count and endAVI()
+      // derives the video rate from it, so the two stay in sync. Whatever does not
+      // fit in the buffer stays in the DMA ring for the next frame.
       size_t audio_bytes_read = 0;
       if (i2s_rx_handle && audioRecBuf) {
-        i2s_channel_read(i2s_rx_handle, audioRecBuf, AUDIO_BYTES_PER_FRAME,
-                         &audio_bytes_read, 0);
-        if (audio_bytes_read < AUDIO_BYTES_PER_FRAME) {
-          memset((uint8_t*)audioRecBuf + audio_bytes_read, 0,
-                 AUDIO_BYTES_PER_FRAME - audio_bytes_read);
-          audio_bytes_read = AUDIO_BYTES_PER_FRAME;
+        while (audio_bytes_read < AUDIO_REC_BUF_SIZE) {
+          size_t n = 0;
+          i2s_channel_read(i2s_rx_handle, (uint8_t*)audioRecBuf + audio_bytes_read,
+                           AUDIO_REC_BUF_SIZE - audio_bytes_read, &n, 0);
+          if (n == 0) break;
+          audio_bytes_read += n;
         }
+        audio_bytes_read &= ~(size_t)1;  // whole 16-bit samples
       }
 
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -1866,11 +1871,11 @@ void initCamera(pixformat_t format, framesize_t size, int jpeg_quality) {
 // ================= MICROPHONE =================
 void initMicrophone() {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  // DMA geometry tuned for exact per-frame audio drain:
+  // DMA geometry: the recorder drains whatever is available once per video frame.
   //   dma_frame_num=160 -> 160 x 2 bytes = 320 bytes per DMA slot (fills in 10 ms)
-  //   AUDIO_BYTES_PER_FRAME (3200) / 320 = 10 slots -> drains in exact multiples
-  //   dma_desc_num=16   -> 16 x 320 = 5120 bytes total buffer = 160 ms capacity
-  chan_cfg.dma_desc_num  = 16;
+  //   dma_desc_num=32   -> 32 x 320 = 10240 bytes = 320 ms capacity, so an SD write
+  //   stall of a few frames does not overflow the ring (lost audio = clicks).
+  chan_cfg.dma_desc_num  = 32;
   chan_cfg.dma_frame_num = 160;
   chan_cfg.auto_clear    = true;
 

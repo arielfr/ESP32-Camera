@@ -9,6 +9,7 @@ int avi_total_frames = 0;
 uint32_t *avi_frame_sizes = nullptr;
 uint32_t *avi_audio_sizes = nullptr;
 int avi_total_audio_chunks = 0;
+static uint32_t avi_audio_bytes = 0;  // PCM bytes written (sizes vary per chunk)
 uint8_t *avi_chunk_order = nullptr;  // 0=video, 1=audio — tracks actual file layout for correct idx1
 int avi_total_chunks = 0;
 
@@ -17,6 +18,7 @@ void startAVI(File &file, int fps, int width, int height) {
   avi_movi_size = 0;
   avi_total_frames = 0;
   avi_total_audio_chunks = 0;
+  avi_audio_bytes = 0;
   avi_total_chunks = 0;
   avi_start_time = millis();
 
@@ -82,6 +84,7 @@ bool writeAVIAudioChunk(File &file, uint8_t *buf, size_t bytes) {
   if (w1 != 4 || w2 != 4 || w3 != bytes) return false;
 
   avi_movi_size += (totalLen + 8);
+  avi_audio_bytes += bytes;
   if (avi_audio_sizes && avi_total_audio_chunks < MAX_AVI_FRAMES) {
     avi_audio_sizes[avi_total_audio_chunks] = totalLen;
   }
@@ -113,9 +116,18 @@ void endAVI(File &file, int fps, int width, int height) {
 
 
 
-  // Each audio chunk is exactly AUDIO_BYTES_PER_FRAME bytes (zero-padded when
-  // needed), so total samples is exactly chunks × samples-per-chunk.
-  uint32_t total_audio_samples = (uint32_t)avi_total_audio_chunks * AUDIO_SAMPLES_PER_FRAME;
+  // Audio chunks carry whatever was captured (variable size), so the audio
+  // stream length is the real sample count: it is the real recording time.
+  uint32_t total_audio_samples = avi_audio_bytes / 2;
+
+  // Video rate: frames over the audio duration, so both streams last exactly the
+  // same (the capture is paced at ~TARGET_FPS but is never exact). Stored as
+  // rate/scale with 1/1000 fps resolution; falls back to the wall-clock rate
+  // when there is no audio.
+  float audioSec = (float)total_audio_samples / AUDIO_SAMPLE_RATE;
+  float video_fps = (audioSec > 0.5f && avi_total_frames > 0) ? avi_total_frames / audioSec : real_fps;
+  if (video_fps < 1.0f) video_fps = 1.0f;
+  Serial.printf("[REC] Audio %.2f s -> video rate %.3f fps\n", audioSec, video_fps);
 
   // step 1: write INFO LIST chunk at end of file (before idx1)
   // Contains metadata visible in media players: software, comment.
@@ -194,9 +206,9 @@ void endAVI(File &file, int fps, int width, int height) {
   uint32_t riffSize  = totalSize - 8;
 
   file.seek(0);
-  // microSecPerFrame is derived from TARGET_FPS (set in endAVI preamble), not real_fps.
-  uint32_t microSecPerFrame_hdr = 1000000UL / TARGET_FPS;
-  uint32_t maxBytesPerSec = (uint32_t)((width * height * 2) * TARGET_FPS) + AUDIO_SAMPLE_RATE * 2;
+  // microSecPerFrame matches the video rate computed above (the on-device player reads it).
+  uint32_t microSecPerFrame_hdr = (uint32_t)(1000000.0f / video_fps + 0.5f);
+  uint32_t maxBytesPerSec = (uint32_t)((width * height * 2) * video_fps) + AUDIO_SAMPLE_RATE * 2;
 
   file.write((const uint8_t*)"RIFF", 4);
   file.write((uint8_t*)&riffSize, 4);
@@ -243,10 +255,9 @@ void endAVI(File &file, int fps, int width, int height) {
   file.write((uint8_t*)&padding, 4);
   file.write((uint8_t*)&padding, 4);
   file.write((uint8_t*)&padding, 4);
-  uint32_t scale = 1;
+  uint32_t scale = 1000;                                     // rate/scale = fps
   file.write((uint8_t*)&scale, 4);
-  uint32_t rate = TARGET_FPS;
-  if (rate == 0) rate = 10;
+  uint32_t rate = (uint32_t)(video_fps * 1000.0f + 0.5f);
   file.write((uint8_t*)&rate, 4);
   file.write((uint8_t*)&padding, 4);
   file.write((uint8_t*)&avi_total_frames, 4);

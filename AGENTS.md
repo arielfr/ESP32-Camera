@@ -50,7 +50,7 @@ Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connect
 1. **TFT, SD y touch comparten el bus SPI.** Todo acceso a `SD.*`, `tft.*` o al touch desde una tarea va dentro de `spiMutex`. El touch se lee con el driver SPI de **Arduino** (el mismo de la SD), **no** con `Touch_XPT2046` de LovyanGFX: ese reescribe registros del bus y rompía las escrituras de la SD al grabar.
 2. **Hardware ILI9488:** su pin SDO/MISO **no se conecta**, porque no libera la línea y bloquea la SD. El panel se configura con `readable = false`: nunca leer de la pantalla.
 3. **Nada específico del panel fuera de `display_config.h`.** Los layouts usan `SCREEN_*` y constantes compartidas entre dibujo y touch.
-4. **Sincronización A/V:** `TARGET_FPS`, `AUDIO_BYTES_PER_FRAME` y la geometría DMA del I2S están acoplados (ver `shared.h` e `initMicrophone()`).
+4. **Sincronización A/V:** la grabación se limita a `TARGET_FPS` (en `taskCapture`); cada frame lleva todo el audio capturado desde el anterior (bloques de tamaño variable, sin rellenar con ceros, que suena a "pops") y `endAVI()` deriva la velocidad del video de la duración del audio. El buffer DMA del I2S (`initMicrophone()`) tiene que cubrir las demoras de la SD. Si tocás algo de esto, verificá un AVI real (duraciones de audio y video iguales).
 5. **Memoria:** los buffers grandes van en PSRAM (`ps_malloc`) y se reservan una vez en el boot. Nada de allocs grandes en los loops de las tareas.
 6. **Estado compartido entre núcleos:** usar `std::atomic` o primitivas FreeRTOS.
 7. **Agregar un estado:** sumarlo a `AppState` y manejarlo en `taskInput`, `taskDisplay` y `taskCapture`. El shutter corto siempre tiene que poder volver a IDLE (`emergencyExitToIdle`).
