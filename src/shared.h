@@ -88,6 +88,11 @@
 #define DEBUG_INPUT 0
 // Set to 1 to add 8s boot delay for Serial Monitor attachment.
 #define DEBUG_BOOT_DELAY 0
+// Set to 1 to log every touch (raw ADC + mapped UI coordinates) and gesture.
+// Can also be enabled without editing: PLATFORMIO_BUILD_FLAGS=-DDEBUG_TOUCH=1
+#ifndef DEBUG_TOUCH
+#define DEBUG_TOUCH 0
+#endif
 
 // ================= AUDIO SETTINGS =================
 #define AUDIO_SAMPLE_RATE       16000
@@ -127,7 +132,7 @@
 
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
-#define SETTINGS_COUNT  16
+#define SETTINGS_COUNT  17
 
 // ================= APP STATE & EVENTS =================
 enum AppState {
@@ -166,8 +171,13 @@ enum InputEventType {
   INPUT_ENC_CCW,     // encoder counter-clockwise
   INPUT_ENC_CLICK,   // encoder button short tap
   INPUT_ENC_LONG,    // encoder button long press (>500 ms)
+  INPUT_TOUCH_TAP,   // touch tap at (x, y) in UI coordinates
+  INPUT_TOUCH_SWIPE, // touch swipe, direction in x (TouchSwipeDir)
+  INPUT_TOUCH_CALIBRATE, // MENU button held 3 s in the viewfinder: run calibration
 };
-struct InputEvent { InputEventType type; };
+// x/y are only meaningful for touch events.
+struct InputEvent { InputEventType type; int16_t x; int16_t y; };
+enum TouchSwipeDir { SWIPE_LEFT, SWIPE_RIGHT, SWIPE_UP, SWIPE_DOWN };
 
 // ================= STRUCTS =================
 struct SDStatus {
@@ -284,6 +294,15 @@ void startWiFiMode();
 void stopWiFiMode();
 void loadWiFiCredentials(String &ssid, String &pass);
 void resetWiFiCredentials();
+
+// ================= TOUCH — touch_input.cpp =================
+// Touch is translated into the same InputEvents the encoder produces, so every
+// screen works with either. Touching the viewfinder acts as the shutter button.
+extern std::atomic<bool> touchShutterDown;  // finger held as a virtual shutter
+void initTouch();                           // loads calibration, starts taskTouch
+int  translateTouch(const InputEvent &ev, InputEvent *out, int maxOut);  // taskInput only
+void runTouchCalibration();                 // blocking, called from taskInput
+void drawTouchBackButton();                 // caller holds spiMutex
 
 // ================= FUNCTION PROTOTYPES — gallery.cpp =================
 void scanGalleryFiles(bool videosOnly);

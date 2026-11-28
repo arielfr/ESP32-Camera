@@ -20,7 +20,6 @@
 // TFT and SD card share SPI2_HOST (SCK/MOSI/MISO). Every access must hold spiMutex.
 #define TFT_CS            1
 #define TFT_DC            2
-#define TFT_RST           3
 #define TFT_SCK           7
 #define TFT_MISO          8   // used by the SD card; the TFT never reads (see ILI9488 note)
 #define TFT_MOSI          9
@@ -35,11 +34,24 @@
   #define DISPLAY_NAME    "ST7789 2.0in"
   #define SCREEN_W        320
   #define SCREEN_H        240
+  #define TFT_RST         3
+  #define HAS_TOUCH       0
+  #define TOUCH_CS        -1  // no touch panel on this module
 #elif defined(DISPLAY_ILI9488)
   #define DISPLAY_NAME    "ILI9488 3.5in"
   #define SCREEN_W        480
   #define SCREEN_H        320
+  // All 11 usable XIAO GPIOs are taken, so the touch controller's chip select
+  // reuses GPIO 3. The module's RESET pin is tied to 3.3 V instead and the panel
+  // is reset by software (SWRESET) in initDisplay().
+  #define TFT_RST         -1
+  #define HAS_TOUCH       1
+  #define TOUCH_CS        3   // XPT2046 T_CS. T_DIN/T_DO/T_CLK share MOSI/MISO/SCK. T_IRQ unused.
 #endif
+
+// Top-left corner of the UI window on the physical panel (0,0 when they match).
+#define UI_OFF_X          ((SCREEN_W - UI_W) / 2)
+#define UI_OFF_Y          ((SCREEN_H - UI_H) / 2)
 
 // ================= TFT CLASS =================
 class LGFX : public lgfx::LGFX_Device {
@@ -49,6 +61,9 @@ class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ILI9488 _panel;
 #endif
   lgfx::Bus_SPI _bus;
+#if HAS_TOUCH
+  lgfx::Touch_XPT2046 _touch;
+#endif
 
 public:
   LGFX() {
@@ -95,6 +110,24 @@ public:
     pcfg.rgb_order = false;    // flip if red and blue are swapped
 #endif
     _panel.config(pcfg);
+
+#if HAS_TOUCH
+    // Resistive XPT2046 on the same SPI bus. The firmware reads raw values only
+    // (getTouchRaw) and maps them with its own calibration, so x/y_min/max and
+    // offset_rotation here do not matter.
+    auto tcfg = _touch.config();
+    tcfg.spi_host   = SPI2_HOST;
+    tcfg.freq       = 1000000;   // XPT2046 max is ~2.5 MHz; 1 MHz is robust
+    tcfg.pin_sclk   = TFT_SCK;
+    tcfg.pin_mosi   = TFT_MOSI;
+    tcfg.pin_miso   = TFT_MISO;
+    tcfg.pin_cs     = TOUCH_CS;
+    tcfg.pin_int    = -1;
+    tcfg.bus_shared = true;
+    _touch.config(tcfg);
+    _panel.setTouch(&_touch);
+#endif
+
     setPanel(&_panel);
   }
 
@@ -105,6 +138,15 @@ public:
   // refer to that window.
   void initDisplay() {
     init();
+#if TFT_RST < 0
+    // No reset line: after a soft reboot the panel keeps its old state, so issue
+    // a software reset and run the init sequence again on a clean controller.
+    startWrite();
+    writeCommand(0x01);  // SWRESET
+    endWrite();
+    delay(150);
+    init();
+#endif
     setRotation(1);
     fillScreen(TFT_BLACK);   // clears the whole physical panel
 

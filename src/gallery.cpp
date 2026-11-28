@@ -178,6 +178,20 @@ void clearGridCursor(int col, int row) {
 }
 
 // Render the full photo grid page. Shows "Loading..." then decodes all thumbnails.
+// Touch controls on the grid: back button plus page arrows in the footer band
+// (tap zones are in translateTouch). Caller holds spiMutex.
+static void drawGridTouchControls(int totalPages) {
+  if (!HAS_TOUCH) return;
+  drawTouchBackButton();
+  tft.setTextDatum(middle_center);
+  tft.setTextSize(2);
+  tft.setTextColor(gridPage > 0 ? TFT_WHITE : 0x2104);
+  tft.drawString("<<", 30, 208);
+  tft.setTextColor(gridPage < totalPages - 1 ? TFT_WHITE : 0x2104);
+  tft.drawString(">>", 290, 208);
+  tft.setTextSize(1);
+}
+
 void drawPhotoGrid() {
   if (galleryFileCount == 0) return;
 
@@ -224,6 +238,7 @@ void drawPhotoGrid() {
     // Footer
     tft.setTextColor(0x4208);
     tft.drawString("Turn:Move  Click:View  Long:Back", tft.width() / 2, 232);
+    drawGridTouchControls(totalPages);
     tft.setTextDatum(top_left);
     xSemaphoreGive(spiMutex);
   }
@@ -277,6 +292,7 @@ void drawVideoGrid() {
 
     tft.setTextColor(0x4208);
     tft.drawString("Turn:Move  Click:View  Long:Back", tft.width() / 2, 232);
+    drawGridTouchControls(totalPages);
     tft.setTextDatum(top_left);
     xSemaphoreGive(spiMutex);
   }
@@ -297,6 +313,7 @@ void drawGalleryTypeMenu() {
     tft.setTextSize(2);
     tft.setTextColor(TFT_CYAN);
     tft.drawString("GALLERY", tft.width() / 2, 30);
+    drawTouchBackButton();
 
     // Photos option
     tft.setTextSize(2);
@@ -532,6 +549,7 @@ void drawDeleteConfirm() {
     tft.setTextSize(2);
     tft.setTextColor(TFT_RED);
     tft.drawString("DELETE FILE?", tft.width() / 2, 30);
+    drawTouchBackButton();
 
     // Filename
     tft.setTextSize(1);
@@ -648,7 +666,7 @@ void playVideoOnTFT() {
     // Check for input events (pause/stop)
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK) {
+      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {  // tap anywhere = pause
         paused = !paused;
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
           if (paused) {
@@ -817,7 +835,7 @@ void runSlideshow() {
   while (appState == STATE_SLIDESHOW) {
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK) {
+      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {  // tap anywhere = pause
         paused = !paused;
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
           if (paused) {

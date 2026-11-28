@@ -103,6 +103,7 @@ void drawMenuMain() {
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
     tft.drawString("MENU", tft.width() / 2, 14);
+    drawTouchBackButton();
 
     // Draw each cell
     for (int i = 0; i < MENU_MAIN_ITEMS; i++) {
@@ -152,7 +153,7 @@ void drawSettingsMenu() {
     "Brightness", "Contrast", "Saturation", "Auto Exposure Level",
     "White Balance", "Effect", "Horizontal Mirror", "Vertical Flip", "JPEG Quality",
     "Timelapse Interval", "Rec Limit", "Flashlight", "Reset Counter",
-    "Self Timer", "Slide Interval", "Reset WiFi"
+    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib"
   };
   static const char* const wbLabels[] = {
     "Auto", "Sunny", "Cloud", "Office", "Home"
@@ -168,7 +169,7 @@ void drawSettingsMenu() {
     camSettings.timelapse_interval, camSettings.rec_max_seconds,
     camSettings.flashlight_on, resetCounterConfirm,
     camSettings.selftimer_seconds, camSettings.slideshow_interval,
-    resetCounterConfirm
+    resetCounterConfirm, 0
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -178,6 +179,7 @@ void drawSettingsMenu() {
     tft.setTextSize(2);
     tft.setTextColor(TFT_ORANGE);
     tft.drawString("SETTINGS", tft.width() / 2, 14);
+    drawTouchBackButton();
 
     int visibleItems = 7;
     int itemH = 25;
@@ -217,6 +219,9 @@ void drawSettingsMenu() {
       } else if (i == 15) {
         // Reset WiFi — action-type setting (shares the confirm flag with Reset Counter)
         snprintf(valBuf, sizeof(valBuf), "%s", editing ? (vals[i] ? "YES" : "No") : "Defaults");
+      } else if (i == 16) {
+        // Touch calibration — action row, runs on click
+        snprintf(valBuf, sizeof(valBuf), "%s", HAS_TOUCH ? "Run" : "N/A");
       } else if (i == 4) {
         snprintf(valBuf, sizeof(valBuf), "%s", wbLabels[constrain(vals[i], 0, 4)]);
       } else if (i == 5) {
@@ -244,6 +249,15 @@ void drawSettingsMenu() {
       }
       tft.setTextColor((selected || editing) ? TFT_BLACK : TFT_GREEN);
       tft.drawString(valBuf, 310, y + 11);
+
+      if (editing && HAS_TOUCH) {
+        // Touch hint: left third of the row = -, right third = +, middle = OK
+        tft.setTextDatum(middle_center);
+        tft.setTextSize(2);
+        tft.drawString("-", 140, y + 11);
+        tft.drawString("+", 230, y + 11);
+        tft.setTextSize(1);
+      }
     }
 
     tft.setTextDatum(middle_center);
