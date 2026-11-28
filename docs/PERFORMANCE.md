@@ -109,3 +109,21 @@ Con JPEGDEC 1.8.5 (`src/jpeg_view.cpp`: decodifica al tamaño nativo más cercan
 - SPI de la pantalla a 80 MHz o a 16 bits: el ILI9488 no lo soporta.
 - Agrupar varios frames por cada uso del mutex al grabar: frena el preview y no ahorra bytes.
 - Sacar el doble init de la pantalla: hace falta porque el pin de reset no está conectado.
+
+## Efectos por software (2026-11-28)
+
+Benchmark al arrancar (`DEBUG_PERF`, `swEffectBenchmark`, 320×240 en PSRAM, sin otras tareas):
+
+| Efecto | Preview |
+|---|---|
+| Pixel | 10 ms |
+| Scanlines | 25 ms |
+| Vignette | 52 ms |
+| Light Leak | 54 ms |
+| GB Camera | 58 ms |
+| Grain | 63 ms |
+| Old | 70 ms |
+
+- El costo es el cálculo por píxel: el mismo efecto solo en RAM interna tardó igual, la copia PSRAM→RAM es casi gratis (5 KB en ~20 µs) y un bucle trivial ya cuesta ~10 ms por frame en el core 1. `-O2` + IRAM: −10–15 %.
+- Foto HD (1280×720) con efecto: decodificar ~0,87 s, efecto ~0,7 s, recomprimir 2,2 s (calidad 86) o 4,2 s si hay que repetir a calidad 60; archivo de ~400 KB con grano o dither.
+

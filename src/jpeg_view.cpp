@@ -33,6 +33,7 @@ void jpegViewInit() {
 }
 
 // JPEGDEC hands over one MCU block at a time; copy it into decBuf (clipped).
+// jpegDecodeFull() points decBuf at the caller's buffer for the duration.
 static int jpegDrawCb(JPEGDRAW *d) {
   for (int row = 0; row < d->iHeight; row++) {
     int y = d->y + row;
@@ -95,6 +96,26 @@ static void scaleInto(uint16_t *dst, int dstW, int dstH, int dstStride) {
       out[x] = (uint16_t)((p >> 8) | (p << 8));         // back to big-endian
     }
   }
+}
+
+bool jpegDecodeFull(const uint8_t *jpg, size_t len, uint16_t *dst, size_t maxPixels, int &w, int &h) {
+  if (!jpg || len == 0 || !dst) return false;
+  xSemaphoreTake(jpegMutex, portMAX_DELAY);
+  bool ok = false;
+  uint16_t *const savedBuf = decBuf;
+  if (jpegDec.openRAM((uint8_t*)jpg, (int)len, jpegDrawCb)) {
+    jpegDec.setPixelType(RGB565_BIG_ENDIAN);
+    w = jpegDec.getWidth();
+    h = jpegDec.getHeight();
+    if ((size_t)w * h <= maxPixels) {
+      decBuf = dst; decW = w; decH = h;       // the draw callback writes straight into dst
+      ok = jpegDec.decode(0, 0, 0);
+    }
+    jpegDec.close();
+  }
+  decBuf = savedBuf;
+  xSemaphoreGive(jpegMutex);
+  return ok;
 }
 
 bool jpegDecodeScaled(const uint8_t *jpg, size_t len, uint16_t *dst, int dstW, int dstH, int dstStride) {

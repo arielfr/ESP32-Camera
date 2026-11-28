@@ -99,9 +99,22 @@ inline int photoQualityLevel(int q) {
 // this list (migrated once from the sensor id, see loadCameraSettings()).
 // Own tints written to the sensor's SDE registers were tried and dropped: on this
 // panel they could not be told apart from Gray.
-enum { FX_NONE, FX_NEG, FX_GRAY, FX_SEPIA, FX_COUNT };
-static constexpr const char *FX_NAMES[FX_COUNT] = { "None", "Neg", "Gray", "Sepia" };
-static constexpr int FX_SENSOR_ID[FX_COUNT] = { 0, 1, 2, 6 };   // esp32-camera set_special_effect()
+// The last ones are software effects (sw_effects.cpp), alone or on top of a
+// sensor effect; for now they are drawn on the preview only (not on the photo).
+enum { FX_NONE, FX_NEG, FX_GRAY, FX_SEPIA, FX_VIGNETTE, FX_GRAIN, FX_PIXEL, FX_OLD,
+       FX_SCANLINES, FX_LIGHT_LEAK, FX_DITHER, FX_COUNT };
+static constexpr const char *FX_NAMES[FX_COUNT] = {
+  "None", "Neg", "Gray", "Sepia", "Vignette", "Grain", "Pixel", "Old",
+  "Scanlines", "Light Leak", "GB Camera"   // GB Camera = FX_DITHER (1-bit ordered dither)
+};
+// esp32-camera set_special_effect() id applied under each one
+static constexpr int FX_SENSOR_ID[FX_COUNT] = { 0, 1, 2, 6, 0, 0, 0, 6, 0, 0, 0 };
+enum : uint8_t { SWFX_VIGNETTE = 1, SWFX_GRAIN = 2, SWFX_PIXEL = 4,
+                 SWFX_SCANLINES = 8, SWFX_LEAK = 16, SWFX_DITHER = 32 };
+static constexpr uint8_t FX_SOFTWARE[FX_COUNT] = {
+  0, 0, 0, 0, SWFX_VIGNETTE, SWFX_GRAIN, SWFX_PIXEL, SWFX_VIGNETTE | SWFX_GRAIN,
+  SWFX_SCANLINES, SWFX_LEAK, SWFX_DITHER
+};
 // While recording, draw the preview for 1 of every N frames (1 = every frame).
 // 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
 // 2 -> ~9 FPS at quality 12).
@@ -153,9 +166,11 @@ static constexpr int FX_SENSOR_ID[FX_COUNT] = { 0, 1, 2, 6 };   // esp32-camera 
 
 // ================= BUFFER SIZES =================
 // Display double buffer (ping-pong): decouples capture from TFT rendering.
-// Separate sizes to reduce PSRAM usage: display needs 160KB (QVGA RGB565 = 150KB,
-// HD JPEG gallery < 160KB), but recorder only needs 80KB (HVGA JPEG @ q12 ≈ 15-25KB).
-#define DISP_BUF_SIZE      (160 * 1024)
+// The gallery also loads whole photo JPEGs into it: a plain HD photo is ~30-60 KB,
+// but one with a software effect is re-encoded and can be several hundred KB
+// (grain and dither compress badly), so it is 512 KB (was 160 KB: those photos
+// could not be opened). The recorder only needs 80KB (HVGA JPEG @ q12 ≈ 15-25KB).
+#define DISP_BUF_SIZE      (512 * 1024)
 #define REC_BUF_SIZE       (80 * 1024)
 #define REC_POOL_SIZE       3
 
@@ -493,9 +508,22 @@ void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t
 // No SPI access; thread-safe. dstStride = pixels per dst row (0 = dstW).
 void jpegViewInit();                               // once at boot (allocateBuffers)
 bool jpegDecodeScaled(const uint8_t *jpg, size_t len, uint16_t *dst, int dstW, int dstH, int dstStride = 0);
+// Full-resolution decode into dst (at most maxPixels); w / h get the image size.
+bool jpegDecodeFull(const uint8_t *jpg, size_t len, uint16_t *dst, size_t maxPixels, int &w, int &h);
 // Boot-allocated SCREEN_W x SCREEN_H output buffer for the full-screen viewers
 // (taskDisplay only: photo / video views, slideshow, playback).
 uint16_t *jpegViewBuffer();
+
+// ================= SOFTWARE EFFECTS — sw_effects.cpp =================
+// Applies FX_SOFTWARE flags in place to a strip of `rows` rows starting at row y0
+// of a w x fullH big-endian RGB565 image. No SPI, no allocation.
+void swEffectApply(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags);
+void swEffectBenchmark(uint16_t *buf);   // DEBUG_PERF, at boot: times each effect
+void swEffectInit();                     // once at boot (allocateBuffers): photo buffers
+// Applies software effect `flags` to an HD photo JPEG: decode, effect, encode.
+// On success *out points to the new JPEG (valid until the next call). No SPI.
+bool swEffectPhoto(const uint8_t *jpg, size_t len, uint8_t flags, int sensorQuality,
+                   const uint8_t **out, size_t *outLen);
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every

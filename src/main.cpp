@@ -207,6 +207,7 @@ void setup() {
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
 
   allocateBuffers();
+  if (DEBUG_PERF) swEffectBenchmark((uint16_t *)dispBuf[0]);
 
   // Task: SD Card Monitor (Core 0, Priority 1)
   xTaskCreatePinnedToCore(taskSDMonitor, "SD_Mon", 4096, NULL, 1, &sdMonitorHandle, 0);
@@ -266,6 +267,7 @@ void allocateBuffers() {
 
   thumbInit();
   jpegViewInit();
+  swEffectInit();
 
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -286,6 +288,7 @@ static bool vfPanelRec = false;                // recording state the column was
 // approximate counters, no locking needed for a diagnostic).
 static uint32_t perfGetUs = 0, perfGetN = 0, perfCopyUs = 0, perfCopyN = 0;
 static uint32_t perfLockUs = 0, perfLockN = 0, perfPushUs = 0, perfPushN = 0;
+static uint32_t perfFxUs = 0, perfFxN = 0;   // software effect on the preview
 
 static bool isCameraState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
@@ -1814,6 +1817,12 @@ static void taskDisplay(void *pvParameters) {
       }
       else {
         // idle: the whole 320x240 frame in one transfer
+        const uint8_t swfx = FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
+        if (swfx) {
+          const uint32_t tFx0 = micros();
+          swEffectApply((uint16_t *)dispBuf[rs], UI_W, UI_H, 0, UI_H, swfx);
+          if (DEBUG_PERF) { perfFxUs += micros() - tFx0; perfFxN++; }
+        }
         if (vfGridOn) {
           // Rule-of-thirds lines drawn into the frame itself (no flicker, ~free).
           // White is 0xFFFF in either byte order.
@@ -1846,10 +1855,12 @@ static void taskDisplay(void *pvParameters) {
       drawStatusBar(fps);
       if (DEBUG_PERF && appState == STATE_IDLE) {
         auto avg = [](uint32_t us, uint32_t n) { return n ? us / 1000.0f / n : 0.0f; };
-        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu)\n",
+        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu) | fx %s %.1f ms\n",
                       fps, avg(perfGetUs, perfGetN), (unsigned long)perfGetN, avg(perfCopyUs, perfCopyN),
-                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN);
+                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN,
+                      FX_NAMES[constrain(camSettings.special_effect, 0, FX_COUNT - 1)], avg(perfFxUs, perfFxN));
         perfGetUs = perfGetN = perfCopyUs = perfCopyN = perfLockUs = perfLockN = perfPushUs = perfPushN = 0;
+        perfFxUs = perfFxN = 0;
       }
       frame_count = 0;
       last_fps_time = now;
@@ -1999,6 +2010,22 @@ static void savePhotoHighRes() {
     bool writeErr = false;
     bool sdLost = false;
 
+    // Software effect (Vignette, Grain, Pixel...): the sensor JPEG is decoded,
+    // processed and encoded again before saving. Falls back to the plain photo.
+    const uint8_t *jpg = fb->buf;
+    size_t jpgLen = fb->len;
+    const int fxIdx = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
+    const uint8_t swfx = FX_SOFTWARE[fxIdx];
+    Serial.printf("[FX] Photo effect: %s (%d)%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "");
+    if (swfx) {
+      const uint8_t *fxJpg = nullptr;
+      size_t fxLen = 0;
+      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, &fxJpg, &fxLen)) {
+        jpg = fxJpg;
+        jpgLen = fxLen;
+      }
+    }
+
     // SD write — separate mutex take to avoid nesting
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       if (SD.totalBytes() > 0) {
@@ -2008,7 +2035,7 @@ static void savePhotoHighRes() {
           pictureNumber++;
           path = "/hd_pic_" + String(pictureNumber) + ".jpg";
         }
-        Serial.printf("Saving (%u bytes, quality %d): %s\n", fb->len, camSettings.jpeg_quality, path.c_str());
+        Serial.printf("Saving (%u bytes, quality %d): %s\n", (unsigned)jpgLen, camSettings.jpeg_quality, path.c_str());
         const uint32_t tWriteStart = millis();
 
         File file = SD.open(path.c_str(), FILE_WRITE);
@@ -2018,14 +2045,14 @@ static void savePhotoHighRes() {
           size_t exifLen = getExifBlock(&exifData);
           bool writeOk = true;
           // SOI marker (0xFFD8)
-          if (file.write(fb->buf, 2) != 2) writeOk = false;
+          if (file.write(jpg, 2) != 2) writeOk = false;
           // EXIF APP1 segment
           if (writeOk && exifLen > 0 && exifData) {
             if (file.write(exifData, exifLen) != exifLen) writeOk = false;
           }
           // Rest of JPEG (skip SOI)
-          size_t remaining = fb->len - 2;
-          if (writeOk && file.write(fb->buf + 2, remaining) != remaining) writeOk = false;
+          size_t remaining = jpgLen - 2;
+          if (writeOk && file.write(jpg + 2, remaining) != remaining) writeOk = false;
           file.close();
           if (writeOk) {
             // Capture = camera re-init + exposure warm-up + grab; write = SD only
@@ -2036,20 +2063,24 @@ static void savePhotoHighRes() {
             saved = true;
             // Remaining-photos estimate: real size at this quality, and the space
             // used now (taskSDMonitor corrects it within 2 s)
-            lastPhotoBytes = fb->len + exifLen;
-            lastPhotoQuality = camSettings.jpeg_quality;
+            // Plain photos only: one with a software effect is several times
+            // bigger and made the count drop ~5x after a single shot
+            if (!swfx) {
+              lastPhotoBytes = jpgLen + exifLen;
+              lastPhotoQuality = camSettings.jpeg_quality;
+            }
             {
               const uint32_t cl = max<uint32_t>(sdClusterBytes.load(), 512);
-              const uint32_t usedKB = ((fb->len + exifLen + cl - 1) / cl * cl) / 1024;
+              const uint32_t usedKB = ((jpgLen + exifLen + cl - 1) / cl * cl) / 1024;
               uint32_t f = sdFreeKB.load();
               sdFreeKB = f > usedKB ? f - usedKB : 0;
             }
             // Keep a copy of the JPEG to build the gallery thumbnail after the
             // camera is back in viewfinder mode (dispBuf[0] is idle in STATE_PHOTO)
-            if (fb->len <= DISP_BUF_SIZE && dispBuf[0]) {
-              memcpy(dispBuf[0], fb->buf, fb->len);
-              thumbJpgLen = fb->len;
-              thumbFileSize = fb->len + exifLen;
+            if (jpgLen <= DISP_BUF_SIZE && dispBuf[0]) {   // bigger: built on first view
+              memcpy(dispBuf[0], jpg, jpgLen);
+              thumbJpgLen = jpgLen;
+              thumbFileSize = jpgLen + exifLen;
               strncpy(thumbPath, path.c_str(), sizeof(thumbPath) - 1);
             }
           } else {

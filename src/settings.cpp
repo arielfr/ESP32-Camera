@@ -99,7 +99,7 @@ void applySettings(sensor_t *s, bool withEffect) {
   // U/V values into the same SDE registers the boost below touches. Writing the
   // boost after set_special_effect() overwrites those targets and silently
   // neutralises the effect. Only boost saturation when FX is "None".
-  if (fx == FX_NONE) {
+  if (FX_SENSOR_ID[constrain(fx, 0, FX_COUNT - 1)] == 0) {   // no sensor effect
     // Direct SDE writes via BPADDR(0x7C) / BPDATA(0x7D) on the DSP bank push
     // saturation past the esp-idf API ceiling (~0x68 at level +2).
     //   enable byte 0x00: bit0=sat+hue, bit1=sat boost, bit2=bright+contrast

@@ -33,6 +33,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
 | `qr_render.cpp` | Pantalla WiFi: QR `WIFI:` para unirse a la red + QR de la URL del portal, con los datos en texto. |
+| `sw_effects.cpp` | Efectos por software (Vignette, Grain, Pixel, Old, Scanlines, Light Leak, GB Camera) sobre RGB565: por frame en el preview y, en la foto HD, decodificar → efecto → recomprimir (`swEffectPhoto`, buffers reservados en el boot). Los tamaños se escalan con el ancho de la imagen. |
 | `jpeg_view.cpp` | Decodificación JPEG rápida (JPEGDEC) a la escala nativa más cercana + escalado bilineal (`jpegDecodeScaled`), usada por la vista de foto, el slideshow, el reproductor y las miniaturas. No toca el bus SPI. |
 | `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
