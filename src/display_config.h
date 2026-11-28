@@ -27,16 +27,15 @@
 #define TOUCH_CS          3   // XPT2046 T_CS. T_DIN/T_DO/T_CLK share MOSI/MISO/SCK. T_IRQ unused.
 
 // ================= GEOMETRY =================
-// SCREEN_W/H: the physical landscape resolution, used by the redesigned screens.
-// UI_W/H: the legacy 320x240 canvas. It is also the camera preview size. Screens
-// not yet redesigned are drawn in a UI_W x UI_H window centred on the panel
-// (see setFullScreen / applyUiLayout).
+// SCREEN_W/H: the landscape resolution every screen is laid out for.
+// UI_W/H: the camera preview size (QVGA), drawn 1:1 on the camera screens.
 #define SCREEN_W          480
 #define SCREEN_H          320
 #define UI_W              320
 #define UI_H              240
 
-// Top-left corner of the legacy UI window on the panel.
+// Offset of the old centred 320x240 UI window. Only used to convert touch
+// calibrations saved by earlier firmware (see touch_input.cpp).
 #define UI_OFF_X          ((SCREEN_W - UI_W) / 2)
 #define UI_OFF_Y          ((SCREEN_H - UI_H) / 2)
 
@@ -44,7 +43,10 @@
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ILI9488 _panel;
   lgfx::Bus_SPI _bus;
-  lgfx::Touch_XPT2046 _touch;
+  // The XPT2046 touch is NOT driven through LovyanGFX: its SPI helper rewrites
+  // the bus registers without restoring them, which broke SD writes (and
+  // returned garbage touches) while recording. touch_input.cpp reads it with the
+  // Arduino SPI driver, the same one the SD card uses.
 
 public:
   LGFX() {
@@ -78,28 +80,10 @@ public:
     pcfg.invert    = false;    // flip if colours look inverted
     pcfg.rgb_order = false;    // flip if red and blue are swapped
     _panel.config(pcfg);
-
-    // Resistive XPT2046 on the same SPI bus. The firmware reads raw values only
-    // (getTouchRaw) and maps them with its own calibration, so x/y_min/max and
-    // offset_rotation here do not matter.
-    auto tcfg = _touch.config();
-    tcfg.spi_host   = SPI2_HOST;
-    tcfg.freq       = 1000000;   // XPT2046 max is ~2.5 MHz; 1 MHz is robust
-    tcfg.pin_sclk   = TFT_SCK;
-    tcfg.pin_mosi   = TFT_MOSI;
-    tcfg.pin_miso   = TFT_MISO;
-    tcfg.pin_cs     = TOUCH_CS;
-    tcfg.pin_int    = -1;
-    tcfg.bus_shared = true;
-    _touch.config(tcfg);
-    _panel.setTouch(&_touch);
-
     setPanel(&_panel);
   }
 
-  // Initialise the panel, clear it, and set the landscape rotation.
-  // Starts in the legacy 320x240 window (boot animation); taskDisplay then picks
-  // the layout for each screen.
+  // Initialise the panel, clear it, and set the landscape rotation (480x320).
   void initDisplay() {
     init();
     // No reset line: after a soft reboot the panel keeps its old state, so issue
@@ -110,29 +94,7 @@ public:
     delay(150);
     init();
     setRotation(1);
-    fillScreen(TFT_BLACK);   // clears the whole physical panel
-    setFullScreen(false);
-  }
-
-  // Switch the drawable area between the whole panel (SCREEN_W x SCREEN_H) and
-  // the centred UI_W x UI_H window used by screens not yet laid out for the big
-  // panel. Coordinates and width()/height() follow the active area. Caller holds spiMutex.
-  void setFullScreen(bool full) {
-    auto pcfg = _panel.config();
-    // Panel coordinates are native portrait: width <-> landscape height.
-    if (full) {
-      pcfg.panel_width  = pcfg.memory_width;
-      pcfg.panel_height = pcfg.memory_height;
-      pcfg.offset_x = 0;
-      pcfg.offset_y = 0;
-    } else {
-      pcfg.panel_width  = UI_H;
-      pcfg.panel_height = UI_W;
-      pcfg.offset_x = (pcfg.memory_width  - UI_H) / 2;
-      pcfg.offset_y = (pcfg.memory_height - UI_W) / 2;
-    }
-    _panel.config(pcfg);
-    setRotation(1);          // recomputes offsets and logical size
+    fillScreen(TFT_BLACK);
   }
 };
 

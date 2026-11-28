@@ -1,6 +1,7 @@
 #include "shared.h"
 #include <Preferences.h>
 #include <math.h>
+#include <algorithm>
 
 // ================= TOUCH INPUT =================
 // Resistive XPT2046 touch (ILI9488 module), read over the shared SPI bus.
@@ -17,18 +18,14 @@
 //   hold MENU 3 s     -> INPUT_TOUCH_CALIBRATE    (viewfinder only; no menu navigation
 //                        needed, so a badly calibrated panel can still be fixed)
 //   swipe >50 px      -> INPUT_TOUCH_SWIPE (dir)
-//   finger on the viewfinder (IDLE), or anywhere while recording / during the
-//   self-timer -> virtual shutter button (touchShutterDown), so the existing
-//   shutter logic applies unchanged: tap = photo / stop, hold 1 s = record.
+//   finger on the camera screen's shutter button (IDLE / recording), or anywhere
+//   during the self-timer -> virtual shutter button (touchShutterDown), so the
+//   existing shutter logic applies unchanged: tap = photo / stop, hold 1 s = record.
+//   Touching the preview itself does nothing, so photos are never taken by accident.
 //
-// Coordinates: raw ADC values are mapped to UI-window coordinates (the centred
-// 320x240 window) with an affine calibration stored in NVS ("touch"/"cal").
-// On the full-screen camera layout (uiFullScreen) the window offset is added
-// back, so events carry whole-panel coordinates there, matching the drawing.
-//
-// Full-screen camera layout: only the shutter button (right column) acts as the
-// shutter and MENU opens the menu; touching the preview does nothing, so photos
-// are never taken by accident.
+// Coordinates: raw ADC values are mapped to 480x320 panel coordinates with an
+// affine calibration stored in NVS ("touch"/"calp"). Older firmware stored it
+// for the centred 320x240 window ("cal"); that one is converted on load.
 
 std::atomic<bool> touchShutterDown{false};
 
@@ -51,23 +48,35 @@ static void setDefaultCalibration() {
   const float lo = 200.0f, hi = 3900.0f, span = hi - lo;
   touchCal[0] = 0.0f;
   touchCal[1] = -SCREEN_W / span;
-  touchCal[2] = hi * SCREEN_W / span - UI_OFF_X;
+  touchCal[2] = hi * SCREEN_W / span;
   touchCal[3] = -SCREEN_H / span;
   touchCal[4] = 0.0f;
-  touchCal[5] = hi * SCREEN_H / span - UI_OFF_Y;
+  touchCal[5] = hi * SCREEN_H / span;
+}
+
+static bool readCalKey(Preferences &p, const char *key, float *out) {
+  if (!p.isKey(key)) return false;
+  if (p.getBytes(key, out, 6 * sizeof(float)) != 6 * sizeof(float)) return false;
+  for (int i = 0; i < 6; i++) if (!isfinite(out[i])) return false;
+  return true;
 }
 
 static void loadCalibration() {
   float buf[6];
   Preferences p;
   p.begin("touch", false);  // read-write so a first boot creates the namespace
-  size_t len = p.getBytes("cal", buf, sizeof(buf));
+  bool panel = readCalKey(p, "calp", buf);
+  bool legacy = !panel && readCalKey(p, "cal", buf);
   p.end();
-  bool ok = (len == sizeof(buf));
-  for (int i = 0; ok && i < 6; i++) ok = isfinite(buf[i]);
-  if (ok) {
+  if (panel) {
     memcpy(touchCal, buf, sizeof(buf));
     Serial.println("[TOUCH] Calibration loaded from NVS.");
+  } else if (legacy) {
+    // Window coordinates -> panel coordinates: shift by the old window offset
+    memcpy(touchCal, buf, sizeof(buf));
+    touchCal[2] += UI_OFF_X;
+    touchCal[5] += UI_OFF_Y;
+    Serial.println("[TOUCH] Converted calibration from the 320x240 window layout.");
   } else {
     setDefaultCalibration();
     Serial.println("[TOUCH] No calibration stored, using defaults (Settings > Touch Calib).");
@@ -77,46 +86,82 @@ static void loadCalibration() {
 static void saveCalibration() {
   Preferences p;
   p.begin("touch", false);
-  p.putBytes("cal", touchCal, sizeof(touchCal));
+  p.putBytes("calp", touchCal, sizeof(touchCal));
+  p.remove("cal");  // the old window-coordinate calibration is superseded
   p.end();
+}
+
+// XPT2046 read over the Arduino SPI driver (shared with the SD card, so both
+// leave the bus in the same state). The command sequence and the filtering are
+// the same as LovyanGFX's Touch_XPT2046::getTouchRaw, so raw values - and the
+// stored calibration - are unchanged: 7 rounds of Y, Z1, X, Z2, median of the
+// valid samples, pressure from Z1/Z2.
+static const SPISettings XPT2046_SPI(1000000, MSBFIRST, SPI_MODE0);  // max ~2.5 MHz
+
+static bool xpt2046Read(int &rx, int &ry) {
+  uint8_t data[57];
+  memset(data, 0, 8);
+  data[0] = 0x91;  // Y
+  data[2] = 0xB1;  // Z1
+  data[4] = 0xD1;  // X
+  data[6] = 0xC1;  // Z2
+  data[56] = 0x80; // last: power down
+  memcpy(&data[8], data, 8);
+  memcpy(&data[16], data, 16);
+  memcpy(&data[32], data, 24);
+
+  SPI.beginTransaction(XPT2046_SPI);
+  digitalWrite(TOUCH_CS, LOW);
+  SPI.transfer(data, sizeof(data));  // full duplex, in place
+  digitalWrite(TOUCH_CS, HIGH);
+  SPI.endTransaction();
+
+  int xt[7], yt[7], zt[7];
+  int ix = 0, iy = 0, iz = 0;
+  for (int j = 0; j < 7; j++) {
+    const uint8_t *d = &data[j * 8];
+    int x = (d[5] << 8 | d[6]) >> 3;
+    int y = (d[1] << 8 | d[2]) >> 3;
+    int z = 0x3200 + y - x + (((d[3] << 8 | d[4]) - (d[7] << 8 | d[8])) >> 1);
+    if (x > 128 && x <= 3968) xt[ix++] = x;
+    if (y > 128 && y <= 3968) yt[iy++] = y;
+    if (z > 0) zt[iz++] = z;
+  }
+  if (ix < 3 || iy < 3 || iz < 3) return false;
+  std::sort(xt, xt + ix);
+  std::sort(yt, yt + iy);
+  std::sort(zt, zt + iz);
+  if ((zt[iz >> 1] >> 8) == 0) return false;  // too light
+  rx = xt[ix >> 1];
+  ry = yt[iy >> 1];
+  return true;
 }
 
 // Reads one raw sample. Returns false if the bus was busy (state unknown);
 // otherwise sets `pressed` and, when pressed, rx/ry.
 static bool readTouchRaw(bool &pressed, int &rx, int &ry) {
-  if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(5))) return false;
-  lgfx::touch_point_t tp;
-  uint_fast8_t n = tft.getTouchRaw(&tp, 1);
+  // While recording, the display and the SD writer keep the bus busy almost all
+  // the time; a short timeout would starve the touch (no STOP). The read itself
+  // takes ~0.5 ms, so waiting up to 40 ms costs the recorder nothing.
+  if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(40))) return false;
+  pressed = xpt2046Read(rx, ry);
   xSemaphoreGive(spiMutex);
-  pressed = (n > 0);
-  if (pressed) { rx = tp.x; ry = tp.y; }
   return true;
 }
 
 static void rawToUi(int rx, int ry, int &x, int &y) {
   x = (int)lroundf(touchCal[0] * rx + touchCal[1] * ry + touchCal[2]);
   y = (int)lroundf(touchCal[3] * rx + touchCal[4] * ry + touchCal[5]);
-  if (uiFullScreen.load()) { x += UI_OFF_X; y += UI_OFF_Y; }
 }
 
-// Inside the active drawing area (whole panel or 320x240 window)
 static inline bool insideUi(int x, int y) {
-  bool full = uiFullScreen.load();
-  return x >= 0 && x < (full ? SCREEN_W : UI_W) && y >= 0 && y < (full ? SCREEN_H : UI_H);
-}
-
-// Full-screen camera layout hit zones (shared constants in shared.h)
-static inline bool inVfShutter(int x, int y) {
-  return x >= VF_PANEL_X && x < SCREEN_W && y >= VF_SHUTTER_HIT_Y0 && y < VF_SHUTTER_HIT_Y1;
-}
-static inline bool inVfMenu(int x, int y) {
-  return x >= VF_PANEL_X && x < SCREEN_W && y >= VF_MENU_HIT_Y0 && y < SCREEN_H;
+  return x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H;
 }
 
 // The "MENU" target of the camera screen in the current layout
 static bool onMenuButton(int x, int y) {
   if (appState != STATE_IDLE || !insideUi(x, y)) return false;
-  return inVfMenu(x, y);
+  return vfMenuHit(x, y);
 }
 
 static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
@@ -128,10 +173,10 @@ static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
 static bool isShutterTouch(int x, int y) {
   AppState st = appState;
   if (st == STATE_SELFTIMER_COUNTDOWN) return true;  // anywhere cancels
-  return (st == STATE_IDLE || st == STATE_RECORDING) && inVfShutter(x, y);
+  return (st == STATE_IDLE || st == STATE_RECORDING) && vfShutterHit(x, y);
 }
 
-// ================= TASK: TOUCH (Core 0, Priority 2) =================
+// ================= TASK: TOUCH (Core 0, Priority 5) =================
 static void taskTouch(void *) {
   bool down = false, shutterMode = false, longFired = false, calFired = false, onMenuBtn = false;
   int sx = 0, sy = 0, lx = 0, ly = 0, upPolls = 0;
@@ -147,7 +192,18 @@ static void taskTouch(void *) {
     }
 
     bool pressed; int rx, ry;
-    if (!readTouchRaw(pressed, rx, ry)) continue;  // bus busy: try next poll
+    bool got = readTouchRaw(pressed, rx, ry);
+    if (DEBUG_TOUCH) {
+      // Every 2 s: polls, bus-busy timeouts and pressed samples (diagnostics)
+      static uint32_t lastStat = 0, polls = 0, busy = 0, hits = 0;
+      polls++; if (!got) busy++; else if (pressed) hits++;
+      if (millis() - lastStat >= 2000) {
+        Serial.printf("[TOUCH] stats: polls=%lu busy=%lu pressed=%lu (state %d)\n",
+                      (unsigned long)polls, (unsigned long)busy, (unsigned long)hits, (int)appState);
+        lastStat = millis(); polls = busy = hits = 0;
+      }
+    }
+    if (!got) continue;  // bus busy: try next poll
 
     if (pressed) {
       int x, y;
@@ -205,8 +261,13 @@ static void taskTouch(void *) {
 }
 
 void initTouch() {
+  pinMode(TOUCH_CS, OUTPUT);
+  digitalWrite(TOUCH_CS, HIGH);   // deselected until read
   loadCalibration();
-  xTaskCreatePinnedToCore(taskTouch, "Touch", 4096, NULL, 2, NULL, 0);
+  // Priority 5, above the recorder (4) on core 0: while recording, the recorder
+  // barely yields and a lower-priority touch task never ran (STOP did nothing).
+  // The task sleeps 20 ms between polls and a read takes ~0.5 ms.
+  xTaskCreatePinnedToCore(taskTouch, "Touch", 4096, NULL, 5, NULL, 0);
   Serial.printf("[TOUCH] XPT2046 polling started (T_CS=GPIO %d).\n", TOUCH_CS);
 }
 
@@ -239,14 +300,13 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
   auto inRect = [&](int rx, int ry, int rw, int rh) {
     return tap && x >= rx && x < rx + rw && y >= ry && y < ry + rh;
   };
-  // Back button: big header button on redesigned screens, small one in the legacy window
-  const bool back = uiFullScreen.load() ? (tap && UI_BACK_HIT.contains(x, y)) : inRect(0, 0, 48, 30);
+  const bool back = tap && UI_BACK_HIT.contains(x, y);  // header back button
 
   switch (appState) {
     case STATE_IDLE:
       // The shutter is handled in taskTouch; here only MENU (side column on the
       // full-screen layout, bottom status bar otherwise).
-      if (tap && inVfMenu(x, y)) emit(INPUT_ENC_CLICK);
+      if (tap && vfMenuHit(x, y)) emit(INPUT_ENC_CLICK);
       break;
 
     case STATE_MENU_MAIN: {
@@ -382,31 +442,30 @@ static void calDrawTarget(int tx, int ty, int step) {
   if (!xSemaphoreTake(spiMutex, portMAX_DELAY)) return;
   tft.fillScreen(TFT_BLACK);
   tft.setTextDatum(middle_center);
-  tft.setTextSize(2);
+  tft.setFont(&fonts::FreeSansBold18pt7b);
   tft.setTextColor(TFT_ORANGE);
-  tft.drawString("TOUCH CALIBRATION", UI_W / 2, 90);
-  tft.setTextSize(1);
-  tft.setTextColor(TFT_WHITE);
+  tft.drawString("TOUCH CALIBRATION", SCREEN_W / 2, 120);
   char buf[32];
-  snprintf(buf, sizeof(buf), "Tap the cross (%d/4)", step + 1);
-  tft.drawString(buf, UI_W / 2, 120);
-  tft.setTextColor(0x7BEF);
-  tft.drawString("Long-press encoder to cancel", UI_W / 2, 140);
-  tft.drawLine(tx - 10, ty, tx + 10, ty, TFT_RED);
-  tft.drawLine(tx, ty - 10, tx, ty + 10, TFT_RED);
-  tft.drawCircle(tx, ty, 4, TFT_RED);
-  tft.setTextDatum(top_left);
+  snprintf(buf, sizeof(buf), "Tap the centre of the cross (%d/4)", step + 1);
+  tft.setFont(&fonts::FreeSans12pt7b);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(buf, SCREEN_W / 2, 164);
+  uiResetFont();
+  uiDrawInfoLine("Long-press the encoder to cancel", 196);
+  tft.drawLine(tx - 14, ty, tx + 14, ty, TFT_RED);
+  tft.drawLine(tx, ty - 14, tx, ty + 14, TFT_RED);
+  tft.drawCircle(tx, ty, 5, TFT_RED);
   xSemaphoreGive(spiMutex);
 }
 
 static void calMessage(const char *msg, uint16_t color) {
   if (!xSemaphoreTake(spiMutex, portMAX_DELAY)) return;
   tft.fillScreen(TFT_BLACK);
+  tft.setFont(&fonts::FreeSansBold24pt7b);
   tft.setTextDatum(middle_center);
-  tft.setTextSize(2);
   tft.setTextColor(color);
-  tft.drawString(msg, UI_W / 2, UI_H / 2);
-  tft.setTextDatum(top_left);
+  tft.drawString(msg, SCREEN_W / 2, SCREEN_H / 2);
+  uiResetFont();
   xSemaphoreGive(spiMutex);
 }
 
@@ -473,13 +532,13 @@ static bool fitAxis(const float *rx, const float *ry, const float *v, int n, flo
 }
 
 void runTouchCalibration() {
-  if (uiFullScreen.load()) applyUiLayout(false);  // targets are in window coordinates
   touchPaused = true;
   vTaskDelay(pdMS_TO_TICKS(2 * TOUCH_POLL_MS));  // let taskTouch see the flag
   calAborted();                                   // drop stale events
 
-  static const float tx[4] = { 30, 290, 290, 30 };
-  static const float ty[4] = { 30, 30, 210, 210 };
+  // Targets near the panel corners (panel coordinates)
+  static const float tx[4] = { 30, SCREEN_W - 30, SCREEN_W - 30, 30 };
+  static const float ty[4] = { 30, 30, SCREEN_H - 30, SCREEN_H - 30 };
   float rx[4], ry[4];
   bool ok = true;
 

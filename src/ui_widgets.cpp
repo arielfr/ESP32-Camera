@@ -15,7 +15,7 @@ void uiResetFont() {
   tft.setTextDatum(top_left);
 }
 
-void uiDrawHeader(const char *title, uint16_t color, bool backButton) {
+void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected) {
   tft.fillRect(0, 0, SCREEN_W, UI_HEADER_H, TFT_BLACK);
   tft.drawFastHLine(0, UI_HEADER_H - 1, SCREEN_W, 0x2104);
 
@@ -26,11 +26,11 @@ void uiDrawHeader(const char *title, uint16_t color, bool backButton) {
 
   if (backButton) {
     const UiRect &b = UI_BACK_BTN;
-    tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, 0x2104);
-    tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, 0x7BEF);
+    tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, backSelected ? TFT_CYAN : 0x2104);
+    tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, backSelected ? TFT_WHITE : 0x7BEF);
     // Left-pointing chevron
     int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-    tft.fillTriangle(cx - 12, cy, cx + 8, cy - 14, cx + 8, cy + 14, TFT_WHITE);
+    tft.fillTriangle(cx - 12, cy, cx + 8, cy - 14, cx + 8, cy + 14, backSelected ? TFT_BLACK : TFT_WHITE);
   }
   uiResetFont();
 }

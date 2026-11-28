@@ -667,7 +667,6 @@ void startWiFiMode() {
   Serial.println("[WIFI] Web server started on port 80.");
 
   // Draw QR code + text credentials on TFT
-  applyLayoutForState(STATE_WIFI_MODE);  // in case we come from a screen with the other layout
   drawWiFiQRScreen(ip);
 }
 

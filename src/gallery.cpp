@@ -400,6 +400,48 @@ void drawDeleteConfirm() {
 // Parses MOVI LIST for 00dc (JPEG) chunks, skips 01wb (audio) chunks.
 // Uses dispBuf[0] as frame read buffer (safe — camera copy is paused).
 // Runs in taskDisplay context; consumes encoder events for pause/stop.
+// ---- Video player control column (same geometry as the viewfinder column) ----
+// Status block: frame counter and playback time. Caller holds spiMutex.
+static void drawPlayerStatus(int frameNum, uint32_t frameTimeMs) {
+  const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
+  tft.fillRect(x0, 0, VF_PANEL_W - 1, 90, TFT_BLACK);
+  uint32_t sec = (uint32_t)frameNum * frameTimeMs / 1000;
+  char t[16];
+  snprintf(t, sizeof(t), "%02u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(t, cx, 26);
+  tft.setFont(&fonts::FreeSans9pt7b);
+  tft.setTextColor(0x9CF3);
+  snprintf(t, sizeof(t), "frame %d", frameNum);
+  tft.drawString(t, cx, 58);
+  uiResetFont();
+}
+
+// Pause/play button (shutter position) and STOP (MENU position). Caller holds spiMutex.
+static void drawPlayerColumn(bool paused, int frameNum) {
+  const int x0 = VF_PANEL_X, cx = VF_PANEL_CX, cy = VF_SHUTTER_CY, r = VF_SHUTTER_R;
+  tft.fillRect(x0, 90, VF_PANEL_W, SCREEN_H - 90, TFT_BLACK);
+  tft.drawFastVLine(x0, 0, SCREEN_H, 0x2104);
+  tft.fillCircle(cx, cy, r, TFT_WHITE);
+  tft.fillCircle(cx, cy, r - 5, TFT_BLACK);
+  if (paused) {   // show "play"
+    tft.fillTriangle(cx - 14, cy - 22, cx - 14, cy + 22, cx + 24, cy, TFT_CYAN);
+  } else {        // show "pause"
+    tft.fillRect(cx - 18, cy - 20, 12, 40, TFT_WHITE);
+    tft.fillRect(cx + 6, cy - 20, 12, 40, TFT_WHITE);
+  }
+  tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, 0x2104);
+  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, TFT_RED);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_RED);
+  tft.drawString("STOP", cx, VF_MENU_Y + VF_MENU_H / 2);
+  uiResetFont();
+  if (frameNum == 0) drawPlayerStatus(0, 1);
+}
+
 void playVideoOnTFT() {
   if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) {
     appState = STATE_GALLERY_VIDEO_VIEW;
@@ -423,7 +465,7 @@ void playVideoOnTFT() {
       tft.setTextDatum(middle_center);
       tft.setTextSize(2);
       tft.setTextColor(TFT_RED);
-      tft.drawString("Cannot open file", tft.width() / 2, 110);
+      tft.drawString("Cannot open file", SCREEN_W / 2, SCREEN_H / 2);
       tft.setTextDatum(top_left);
       xSemaphoreGive(spiMutex);
     }
@@ -435,9 +477,11 @@ void playVideoOnTFT() {
 
   Serial.printf("[GAL] Playing: %s\n", filePath);
 
-  // Clear screen for playback
+  // Same layout as the viewfinder: video on the left, control column on the right
+  // (pause/play in the shutter position, STOP in the MENU position).
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    drawPlayerColumn(false, 0);
     xSemaphoreGive(spiMutex);
   }
 
@@ -466,27 +510,23 @@ void playVideoOnTFT() {
   bool stopped = false;
   int frameNum = 0;
   int unknownChunks = 0;
+  const uint32_t playStart = millis();
+  uint32_t lastStatus = 0;
 
   while (!stopped && appState == STATE_VIDEO_PLAYING) {
-    // Check for input events (pause/stop)
+    // Input: click / tap = pause-resume; long press, STOP or back = stop
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {  // tap anywhere = pause
+      bool stopTap = (ev.type == INPUT_TOUCH_TAP) &&
+                     (vfMenuHit(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y));
+      if (ev.type == INPUT_ENC_LONG || stopTap) {
+        stopped = true;
+      } else if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {
         paused = !paused;
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          if (paused) {
-            // Draw pause indicator (two vertical bars)
-            tft.fillRect(145, 5, 30, 20, TFT_BLACK);
-            tft.fillRect(148, 7, 8, 16, TFT_WHITE);
-            tft.fillRect(160, 7, 8, 16, TFT_WHITE);
-          } else {
-            // Clear pause indicator on resume
-            tft.fillRect(145, 5, 30, 20, TFT_BLACK);
-          }
+          drawPlayerColumn(paused, frameNum);
           xSemaphoreGive(spiMutex);
         }
-      } else if (ev.type == INPUT_ENC_LONG) {
-        stopped = true;
       }
     }
 
@@ -522,14 +562,14 @@ void playVideoOnTFT() {
         if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
           size_t rd = aviFile.read(frameBuf, chunkSize);
           if (rd == chunkSize) {
-            tft.drawJpg(frameBuf, chunkSize, 40, 40, 240, 160, 0, 0, 0.5f);
+            // 480x320 frame at 2/3 -> 320x213, vertically centred in the left area
+            tft.drawJpg(frameBuf, chunkSize, 0, (SCREEN_H - 213) / 2, UI_W, 213, 0, 0, 2.0f / 3.0f);
             frameNum++;
             drewFrame = true;
-            // Frame counter overlay
-            tft.setTextSize(1);
-            tft.setTextColor(TFT_GREEN, TFT_BLACK);
-            tft.setCursor(4, 4);
-            tft.printf("F:%d", frameNum);
+            if (millis() - lastStatus >= 500) {   // frame counter / time, 2 Hz
+              lastStatus = millis();
+              drawPlayerStatus(frameNum, frameTimeMs);
+            }
           }
         } else {
           aviFile.seek(aviFile.position() + chunkSize);
@@ -572,16 +612,12 @@ void playVideoOnTFT() {
     xSemaphoreGive(spiMutex);
   }
 
-  Serial.printf("[GAL] Playback ended. Frames: %d, stopped: %d\n", frameNum, (int)stopped);
+  uint32_t playMs = millis() - playStart;
+  Serial.printf("[GAL] Playback ended. Frames: %d in %u ms (%.1f fps), stopped: %d\n",
+                frameNum, playMs, playMs ? frameNum * 1000.0f / playMs : 0.0f, (int)stopped);
 
-  if (stopped) {
-    // User pressed ENC_LONG during playback → offer delete
-    deleteSelection = 0;
-    appState = STATE_DELETE_CONFIRM;
-  } else {
-    // Natural EOF — return to video detail view
-    appState = STATE_GALLERY_VIDEO_VIEW;
-  }
+  // Stopped or finished: back to the video detail view (Delete lives there)
+  appState = STATE_GALLERY_VIDEO_VIEW;
   galleryNeedsRedraw = true;
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
 }
@@ -598,14 +634,13 @@ void runSlideshow() {
   if (galleryFileCount == 0) {
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.fillScreen(TFT_BLACK);
+      uiDrawHeader("SLIDESHOW", TFT_MAGENTA, false);
+      tft.setFont(&fonts::FreeSansBold18pt7b);
       tft.setTextDatum(middle_center);
-      tft.setTextSize(2);
       tft.setTextColor(TFT_RED);
-      tft.drawString("No photos found", tft.width() / 2, 100);
-      tft.setTextSize(1);
-      tft.setTextColor(0x4208);
-      tft.drawString("Add photos to SD card", tft.width() / 2, 130);
-      tft.setTextDatum(top_left);
+      tft.drawString("No photos found", SCREEN_W / 2, 150);
+      uiResetFont();
+      uiDrawInfoLine("Take some photos first", 196);
       xSemaphoreGive(spiMutex);
     }
     vTaskDelay(pdMS_TO_TICKS(2000));
@@ -623,36 +658,48 @@ void runSlideshow() {
                 galleryFileCount, camSettings.slideshow_interval);
 
   galleryIndex = 0;
+  int shownIndex = 0;          // photo currently on screen (galleryIndex = next one)
   bool paused = false;
   unsigned long lastAdvance = 0;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    tft.setFont(&fonts::FreeSansBold24pt7b);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
     tft.setTextColor(TFT_MAGENTA);
-    tft.drawString("SLIDESHOW", tft.width() / 2, 120);
-    tft.setTextDatum(top_left);
+    tft.drawString("SLIDESHOW", SCREEN_W / 2, SCREEN_H / 2);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
   vTaskDelay(pdMS_TO_TICKS(800));
 
   while (appState == STATE_SLIDESHOW) {
+    // Input: click / tap = pause-resume; swipe = next / previous now;
+    // long press or the back button = exit.
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {  // tap anywhere = pause
+      bool backTap = (ev.type == INPUT_TOUCH_TAP) && UI_BACK_HIT.contains(ev.x, ev.y);
+      if (ev.type == INPUT_TOUCH_SWIPE && (ev.x == SWIPE_LEFT || ev.x == SWIPE_RIGHT)) {
+        int step = (ev.x == SWIPE_LEFT) ? 1 : -1;
+        galleryIndex = (shownIndex + step + galleryFileCount) % galleryFileCount;
+        paused = false;
+        lastAdvance = 0;       // show it now
+      } else if (!backTap && (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP)) {
         paused = !paused;
-        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          if (paused) {
-            tft.fillRect(4, 4, 26, 20, TFT_BLACK);
-            tft.fillRect(5, 5, 8, 18, TFT_WHITE);
-            tft.fillRect(16, 5, 8, 18, TFT_WHITE);
-          } else {
-            tft.fillRect(4, 4, 26, 20, TFT_BLACK);
+        if (paused) {
+          if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
+            const int cx = SCREEN_W / 2, cy = SCREEN_H / 2;
+            tft.fillCircle(cx, cy, 44, TFT_BLACK);
+            tft.drawCircle(cx, cy, 44, TFT_WHITE);
+            tft.fillRect(cx - 18, cy - 22, 12, 44, TFT_WHITE);
+            tft.fillRect(cx + 6, cy - 22, 12, 44, TFT_WHITE);
+            xSemaphoreGive(spiMutex);
           }
-          xSemaphoreGive(spiMutex);
+        } else {
+          galleryIndex = shownIndex;  // redraw the same photo without the pause icon
+          lastAdvance = 0;
         }
-      } else if (ev.type == INPUT_ENC_LONG) {
+      } else if (ev.type == INPUT_ENC_LONG || backTap) {
         Serial.println("[SLIDE] ENC_LONG: exiting slideshow.");
         freeGalleryFiles();
         appState = STATE_MENU_MAIN;
@@ -690,34 +737,36 @@ void runSlideshow() {
 
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         tft.fillScreen(TFT_BLACK);
+        // 1280x720 at 3/8 = 480x270, full width, vertically centred
         if (jpgLen > 0) {
-          tft.drawJpg(jpgBuf, jpgLen, 0, 30, 320, 180, 0, 0, 0.25f);
+          tft.drawJpg(jpgBuf, jpgLen, 0, (SCREEN_H - 270) / 2, SCREEN_W, 270, 0, 0, 0.375f);
         } else {
+          tft.setFont(&fonts::FreeSansBold12pt7b);
           tft.setTextDatum(middle_center);
-          tft.setTextSize(1);
           tft.setTextColor(TFT_RED);
-          tft.drawString("Cannot load photo", tft.width() / 2, 120);
-          tft.setTextDatum(top_left);
+          tft.drawString("Cannot load photo", SCREEN_W / 2, SCREEN_H / 2);
+          uiResetFont();
         }
-        tft.fillRect(0, 0, 320, 28, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(1);
+        // Back button over the photo, index in the top band, name in the bottom band
+        const UiRect &b = UI_BACK_BTN;
+        tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, 0x2104);
+        tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, 0x7BEF);
+        tft.fillTriangle(b.x + b.w / 2 - 12, b.y + b.h / 2, b.x + b.w / 2 + 8, b.y + b.h / 2 - 14,
+                         b.x + b.w / 2 + 8, b.y + b.h / 2 + 14, TFT_WHITE);
+        char hdr[24];
+        snprintf(hdr, sizeof(hdr), "%d / %d", galleryIndex + 1, galleryFileCount);
+        tft.setFont(&fonts::FreeSans9pt7b);
+        tft.setTextDatum(top_right);
         tft.setTextColor(TFT_MAGENTA);
-        char hdr[32];
-        snprintf(hdr, sizeof(hdr), "Slideshow  %d / %d", galleryIndex + 1, galleryFileCount);
-        tft.drawString(hdr, tft.width() / 2, 10);
+        tft.drawString(hdr, SCREEN_W - 8, 4);
+        uiResetFont();
         const char *dispName = filePath;
         if (dispName[0] == '/') dispName++;
-        tft.setTextColor(0x7BEF);
-        tft.drawString(dispName, tft.width() / 2, 22);
-        tft.fillRect(0, 215, 320, 25, TFT_BLACK);
-        tft.setTextSize(1);
-        tft.setTextColor(0x4208);
-        tft.drawString("Click:Pause  Long:Exit", tft.width() / 2, 228);
-        tft.setTextDatum(top_left);
+        uiDrawInfoLine(dispName, SCREEN_H - 12);
         xSemaphoreGive(spiMutex);
       }
 
+      shownIndex = galleryIndex;
       galleryIndex = (galleryIndex + 1) % galleryFileCount;
       lastAdvance = millis();
     }

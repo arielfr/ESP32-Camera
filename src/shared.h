@@ -146,6 +146,9 @@
 #define VF_MENU_Y       240                          // MENU button: 140x68 (~10 mm tall)
 #define VF_MENU_H       68
 #define VF_MENU_HIT_Y0  232                          // MENU tap zone down to the bottom edge
+// Hit tests for the column buttons (also used by the video player: pause / stop)
+inline bool vfShutterHit(int x, int y) { return x >= VF_PANEL_X && y >= VF_SHUTTER_HIT_Y0 && y < VF_SHUTTER_HIT_Y1; }
+inline bool vfMenuHit(int x, int y)    { return x >= VF_PANEL_X && y >= VF_MENU_HIT_Y0; }
 
 // ================= 480x320 SCREEN LAYOUTS =================
 // Rectangles shared by drawing and touch hit-testing (ui_widgets.cpp, touch_input.cpp).
@@ -158,12 +161,14 @@ struct UiRect {
 static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
 static constexpr UiRect UI_BACK_HIT = { 0, 0, 110, 60 };   // its (larger) tap zone
 
-// Main menu: 3x2 tiles below the header
+// Main menu: 5 tiles (3 + 2) below the header
 static constexpr int MENU_TILE_W = 148, MENU_TILE_H = 120, MENU_TILE_GAP = 8;
 static constexpr int MENU_TILE_X0 = (SCREEN_W - 3 * MENU_TILE_W - 2 * MENU_TILE_GAP) / 2;
 static constexpr int MENU_TILE_Y0 = UI_HEADER_H + 6;
 inline UiRect menuTileRect(int i) {
-  return { (int16_t)(MENU_TILE_X0 + (i % 3) * (MENU_TILE_W + MENU_TILE_GAP)),
+  // 3 tiles on the first row, 2 centred on the second
+  const int rowShift = (i / 3 == 1) ? (MENU_TILE_W + MENU_TILE_GAP) / 2 : 0;
+  return { (int16_t)(MENU_TILE_X0 + rowShift + (i % 3) * (MENU_TILE_W + MENU_TILE_GAP)),
            (int16_t)(MENU_TILE_Y0 + (i / 3) * (MENU_TILE_H + MENU_TILE_GAP)),
            MENU_TILE_W, MENU_TILE_H };
 }
@@ -206,8 +211,14 @@ inline UiRect settingsPlusRect(int v)  { UiRect r = settingsRowRect(v); return {
 static constexpr UiRect SET_UP_BTN   = { 404, 60, 72, 124 };
 static constexpr UiRect SET_DOWN_BTN = { 404, 192, 72, 124 };
 
+// Timelapse: Pause / Stop buttons at the bottom
+static constexpr UiRect TL_PAUSE_BTN = { 24, 248, 204, 64 };
+static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
+
 // ================= MENU =================
-#define MENU_MAIN_ITEMS 6
+#define MENU_MAIN_ITEMS 5                    // tiles
+#define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
+#define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
 #define SETTINGS_COUNT  17
 
 // ================= APP STATE & EVENTS =================
@@ -371,22 +382,17 @@ void stopWiFiMode();
 void loadWiFiCredentials(String &ssid, String &pass);
 void resetWiFiCredentials();
 
-// ================= UI LAYOUT — main.cpp =================
-// True while the whole panel is the drawing area (redesigned screens).
-extern std::atomic<bool> uiFullScreen;
-void applyUiLayout(bool full);           // switches and clears the panel; takes spiMutex
-bool isFullScreenState(AppState s);      // does this screen use the 480x320 layout?
-void applyLayoutForState(AppState s);    // applyUiLayout() for that screen, if it changes
-// Origin of the camera preview in the active coordinate system (for overlays).
-inline int vfOriginX() { return uiFullScreen.load() ? VF_IMG_X : 0; }
-inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }
+// Origin of the camera preview on the panel (for overlays drawn on top of it).
+inline int vfOriginX() { return VF_IMG_X; }
+inline int vfOriginY() { return VF_IMG_Y; }
 
 // First settings index shown (the selection is kept visible). Shared by drawing and touch.
 inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsIndex - SET_VISIBLE + 1 : 0; }
 
 // ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
 void uiResetFont();
-void uiDrawHeader(const char *title, uint16_t color, bool backButton);
+// backSelected: the encoder cursor is on the back button (drawn highlighted)
+void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected = false);
 void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
 void uiDrawHeaderAction(const char *label, uint16_t color);  // UI_ACTION_BTN
 void uiDrawPageButton(const UiRect &r, bool next, bool enabled);

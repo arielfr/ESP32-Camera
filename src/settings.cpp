@@ -73,21 +73,22 @@ void applySettings(sensor_t *s) {
 }
 
 void drawMenuMain() {
-  // 3x2 tiles on the full 480x320 panel (geometry: menuTileRect() in shared.h,
+  // 5 tiles (3 + 2) on the full 480x320 panel (geometry: menuTileRect() in shared.h,
   // also used by translateTouch). Tap a tile, or turn the encoder and click.
   static const char* const line1[MENU_MAIN_ITEMS] = {
-    "Gallery", "WiFi", "Settings", "Timelapse", "Slideshow", "Exit"
+    "Gallery", "WiFi", "Settings", "Timelapse", "Slideshow"
   };
   static const char* const line2[MENU_MAIN_ITEMS] = {
-    "", "Transfer", "", "", "", ""
+    "", "Transfer", "", "", ""
   };
   static const uint16_t accents[MENU_MAIN_ITEMS] = {
-    TFT_CYAN, TFT_YELLOW, TFT_ORANGE, TFT_GREEN, TFT_MAGENTA, 0x7BEF
+    TFT_CYAN, TFT_YELLOW, TFT_ORANGE, TFT_GREEN, TFT_MAGENTA
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader("MENU", TFT_WHITE, true);
+    // The back button is one more encoder stop (MENU_MAIN_BACK): it replaced the Exit tile
+    uiDrawHeader("MENU", TFT_WHITE, true, menuMainSelection == MENU_MAIN_BACK);
     for (int i = 0; i < MENU_MAIN_ITEMS; i++) {
       uiDrawTile(menuTileRect(i), line1[i], line2[i], accents[i], i == menuMainSelection);
     }

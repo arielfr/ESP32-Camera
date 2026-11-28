@@ -91,7 +91,6 @@ static void encoderISR();
 static void encSwISR();
 static void runTimelapse();
 static void runSelfTimerCountdown();
-static void runBootAnimation();
 
 // ================= SETUP =================
 void setup() {
@@ -126,6 +125,11 @@ void setup() {
   pinMode(LED_FLASHLIGHT_PIN, OUTPUT);
   digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
+  // Touch controller deselected before anything uses the SPI bus: a floating
+  // T_CS could make the XPT2046 drive MISO during SD init.
+  pinMode(TOUCH_CS, OUTPUT);
+  digitalWrite(TOUCH_CS, HIGH);
+
   pinMode(ENC_CLK, INPUT_PULLUP);
   pinMode(ENC_DT,  INPUT_PULLUP);
   pinMode(ENC_SW,  INPUT_PULLUP);
@@ -140,11 +144,8 @@ void setup() {
   delay(100);
 
   tft.initDisplay();   // init + rotation + clear (see display_config.h)
-  Serial.printf("[TFT] Display: %s (%dx%d panel, UI %dx%d)\n",
+  Serial.printf("[TFT] Display: %s (%dx%d panel, drawing %dx%d)\n",
                 DISPLAY_NAME, SCREEN_W, SCREEN_H, tft.width(), tft.height());
-
-  // Boot animation — retro first impression before hardware init
-  runBootAnimation();
 
   // Load file counters from NVS
   {
@@ -248,42 +249,14 @@ void allocateBuffers() {
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
-// ================= UI LAYOUT (full-screen camera vs. 320x240 window) =================
-std::atomic<bool> uiFullScreen{false};
-static std::atomic<bool> vfPanelDirty{false};  // button column needs a full redraw
+// ================= CAMERA SCREEN LAYOUT =================
+// Starts dirty so the first camera frame after boot draws the button column.
+static std::atomic<bool> vfPanelDirty{true};   // button column needs a full redraw
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
 
-// Screens drawn on the whole 480x320 panel. The rest still use the centred
-// UI_W x UI_H window; add each screen here once its layout uses SCREEN_W/H.
-// Camera screens: preview + button column (a subset of the full-screen states).
+// Camera screens: preview + button column.
 static bool isCameraState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
-}
-
-bool isFullScreenState(AppState s) {
-  return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING ||
-         s == STATE_MENU_MAIN ||
-         s == STATE_GALLERY_TYPE || s == STATE_GALLERY_PHOTOS || s == STATE_GALLERY_VIDEOS ||
-         s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW || s == STATE_DELETE_CONFIRM ||
-         s == STATE_SETTINGS || s == STATE_WIFI_MODE;
-}
-
-void applyLayoutForState(AppState s) {
-  bool full = isFullScreenState(s);
-  if (full != uiFullScreen.load()) applyUiLayout(full);
-}
-
-void applyUiLayout(bool full) {
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    // Clear the whole panel in full mode first, so no border is left behind
-    tft.setFullScreen(true);
-    tft.fillScreen(TFT_BLACK);
-    if (!full) tft.setFullScreen(false);
-    uiFullScreen = full;
-    xSemaphoreGive(spiMutex);
-  }
-  if (full) vfPanelDirty = true;
-  Serial.printf("[TFT] Layout: %s\n", full ? "full screen (camera)" : "320x240 window");
 }
 
 // Right-hand button column of the full-screen camera layout. Caller holds spiMutex.
@@ -326,18 +299,12 @@ static void drawVfStatus(float fps, bool recording) {
     tft.drawString(label, left + 2 * dotR + gap, cy);
   };
 
-  if (recording) {
-    unsigned long e = (millis() - recordingStartTime) / 1000;
-    char t[12];
-    snprintf(t, sizeof(t), "%02d:%02d:%02d", (int)(e / 3600), (int)((e % 3600) / 60), (int)(e % 60));
-    dotLabel(21, TFT_RED, (millis() / 500) % 2 == 0, t, TFT_WHITE);  // blinking REC dot
-  } else {
-    char f[16];
-    snprintf(f, sizeof(f), "FPS %.1f", fps);
-    tft.setTextDatum(middle_center);
-    tft.setTextColor(TFT_GREEN);
-    tft.drawString(f, cx, 21);
-  }
+  // Same column in idle and while recording
+  char f[16];
+  snprintf(f, sizeof(f), "FPS %.1f", fps);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_GREEN);
+  tft.drawString(f, cx, 21);
 
   bool sdOk = globalSDState.isMounted && !globalSDState.isFull;
   dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
@@ -348,6 +315,23 @@ static void drawVfStatus(float fps, bool recording) {
   tft.setTextDatum(middle_center);
   tft.setTextColor(0x4208);
   tft.drawString(FIRMWARE_VERSION, cx, 78);
+
+  if (recording) {
+    // Elapsed time with a blinking REC dot, centred in the band below the preview
+    const int bandY = VF_IMG_Y + UI_H, bandH = SCREEN_H - bandY;
+    tft.fillRect(VF_IMG_X, bandY, UI_W, bandH, TFT_BLACK);
+    unsigned long e = (millis() - recordingStartTime) / 1000;
+    char t[12];
+    snprintf(t, sizeof(t), "%02d:%02d:%02d", (int)(e / 3600), (int)((e % 3600) / 60), (int)(e % 60));
+    tft.setTextSize(2);
+    const int cxTime = VF_IMG_X + UI_W / 2;
+    int w = 2 * 7 + 8 + tft.textWidth(t);
+    int left = cxTime - w / 2;
+    if ((millis() / 500) % 2 == 0) tft.fillCircle(left + 7, bandY + bandH / 2, 7, TFT_RED);
+    tft.setTextDatum(middle_left);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(t, left + 2 * 7 + 8, bandY + bandH / 2);
+  }
   tft.setTextDatum(top_left);
 }
 
@@ -423,21 +407,21 @@ static void taskSDMonitor(void *pvParameters) {
 
         // SD state changed — update TFT bottom bar
         if (wasMounted != globalSDState.isMounted) {
-          if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
-            tft.fillRect(0, 210, 320, 30, TFT_BLACK);
-            tft.setTextDatum(middle_center);
-            tft.setTextSize(1);
-            if (!globalSDState.isMounted) {
-              tft.setTextColor(TFT_RED);
-              tft.drawString("! SD CARD REMOVED !", tft.width() / 2, 220);
-              Serial.println("[WIFI] SD card removed during WiFi mode.");
-            } else {
-              tft.setTextColor(0x7BEF);
-              tft.drawString("Press to exit", tft.width() / 2, 220);
-              Serial.println("[WIFI] SD card re-inserted during WiFi mode.");
+          if (!globalSDState.isMounted) {
+            Serial.println("[WIFI] SD card removed during WiFi mode.");
+            if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
+              // Red banner over the bottom text lines of the pairing screen
+              tft.fillRect(0, SCREEN_H - 34, SCREEN_W, 34, TFT_RED);
+              tft.setFont(&fonts::FreeSansBold12pt7b);
+              tft.setTextDatum(middle_center);
+              tft.setTextColor(TFT_WHITE);
+              tft.drawString("SD CARD REMOVED", SCREEN_W / 2, SCREEN_H - 17);
+              uiResetFont();
+              xSemaphoreGive(spiMutex);
             }
-            tft.setTextDatum(top_left);
-            xSemaphoreGive(spiMutex);
+          } else {
+            Serial.println("[WIFI] SD card re-inserted during WiFi mode.");
+            drawWiFiQRScreen(WiFi.softAPIP());  // restore the normal pairing screen
           }
         }
       }
@@ -516,11 +500,11 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_MENU_MAIN:
       if (ev.type == INPUT_ENC_CW) {
-        menuMainSelection = (menuMainSelection + 1) % MENU_MAIN_ITEMS;
+        menuMainSelection = (menuMainSelection + 1) % MENU_MAIN_SLOTS;
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CCW) {
-        menuMainSelection = (menuMainSelection + MENU_MAIN_ITEMS - 1) % MENU_MAIN_ITEMS;
+        menuMainSelection = (menuMainSelection + MENU_MAIN_SLOTS - 1) % MENU_MAIN_SLOTS;
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CLICK) {
@@ -575,7 +559,7 @@ static void handleNavEvent(const InputEvent &ev) {
             galleryNeedsRedraw = true;
             if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
             break;
-          case 5: // Exit
+          case MENU_MAIN_BACK: // header back button -> viewfinder
             exitMenuToIdle();
             break;
         }
@@ -1471,14 +1455,9 @@ static void taskDisplay(void *pvParameters) {
     // wait for a new frame notification (200ms timeout for FPS update even if no frames)
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
 
-    // Redesigned screens use the whole panel, the rest the 320x240 window.
-    // Switching here, before anything is drawn, keeps every screen consistent.
-    AppState curState = appState;
-    applyLayoutForState(curState);
-
     // Coming back to the camera from another screen: whoever left that screen
-    // cleared the panel, and with no layout switch nothing else would redraw
-    // the button column.
+    // cleared the panel, so the button column has to be redrawn.
+    AppState curState = appState;
     static AppState lastLoopState = STATE_IDLE;
     if (isCameraState(curState) && !isCameraState(lastLoopState)) vfPanelDirty = true;
     lastLoopState = curState;
@@ -1552,13 +1531,19 @@ static void taskDisplay(void *pvParameters) {
       // Full-screen layout: (re)draw the button column when it is new or the
       // recording state flips (shutter <-> stop, MENU dimmed while recording).
       if (vfPanelDirty.exchange(false) || rec != vfPanelRec) {
+        // Entering or leaving recording: clear the whole left side (the recording
+        // preview is smaller, and its elapsed-time band sits below the preview)
+        if (rec != vfPanelRec) tft.fillRect(0, 0, VF_PANEL_X, SCREEN_H, TFT_BLACK);
         vfPanelRec = rec;
         drawVfSidePanel(rec);
         drawVfStatus(fps, rec);
       }
 
       if (rec) {
-        tft.drawJpg(dispBuf[rs], dispLen[rs], ox + 80, oy + 80, 0, 0, 0, 0, 0.25f);
+        // Recording frames are 480x320 JPEGs. 1/2 scale (240x160) uses the
+        // decoder's native downscaling, so it stays cheap; anything between 1/2
+        // and 1 needs a full decode and more SPI time, which the SD writer needs.
+        tft.drawJpg(dispBuf[rs], dispLen[rs], ox + (UI_W - 240) / 2, oy + (UI_H - 160) / 2, 240, 160, 0, 0, 0.5f);
 
         // REC dot + elapsed time in the button column; 4 Hz is enough for the
         // blink and the seconds, and keeps SPI time for the preview.
@@ -1593,7 +1578,7 @@ static void taskDisplay(void *pvParameters) {
 // Called from taskDisplay whenever the 1-second FPS window elapses; while
 // recording the block is refreshed from the render path instead.
 static void drawStatusBar(float fps) {
-  if (appState == STATE_RECORDING || !uiFullScreen.load()) return;
+  if (appState == STATE_RECORDING || !isCameraState(appState)) return;
   if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(10))) return;
   drawVfStatus(fps, false);
   xSemaphoreGive(spiMutex);
@@ -1887,6 +1872,42 @@ void deinitMicrophone() {
 // Encoder events consumed directly from inputEventQueue (like video playback).
 // Exit via: ENC_LONG, shutter button (appState changed externally by taskInput),
 // or SD card removal.
+// ---- Timelapse screen (480x320). Caller holds spiMutex for both. ----
+static void drawTimelapseButtons(bool paused) {
+  uiDrawTile(TL_PAUSE_BTN, paused ? "Resume" : "Pause", "", TFT_YELLOW, false);
+  uiDrawTile(TL_STOP_BTN, "Stop", "", TFT_RED, false);
+}
+
+// Status, big countdown (remaining < 0 = none), counters and last save result.
+static void drawTimelapseStatus(const char *status, uint16_t statusColor, int remaining,
+                                int photos, int interval, unsigned long elapsedSec,
+                                const char *lastMsg, uint16_t lastMsgColor) {
+  tft.fillRect(0, UI_HEADER_H, SCREEN_W, TL_PAUSE_BTN.y - UI_HEADER_H - 2, TFT_BLACK);
+  tft.setTextDatum(middle_center);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextColor(statusColor);
+  tft.drawString(status, SCREEN_W / 2, 80);
+  if (remaining >= 0) {
+    char c[8];
+    snprintf(c, sizeof(c), "%d", remaining);
+    tft.setFont(&fonts::Font7);              // 7-segment digits
+    tft.setTextColor(TFT_GREEN);
+    tft.drawString(c, SCREEN_W / 2, 136);
+  }
+  char info[48];
+  snprintf(info, sizeof(info), "Photos: %d     Interval: %ds     %02lu:%02lu",
+           photos, interval, elapsedSec / 60, elapsedSec % 60);
+  tft.setFont(&fonts::FreeSans12pt7b);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(info, SCREEN_W / 2, 196);
+  if (lastMsg && lastMsg[0]) {
+    tft.setFont(&fonts::FreeSans9pt7b);
+    tft.setTextColor(lastMsgColor);
+    tft.drawString(lastMsg, SCREEN_W / 2, 226);
+  }
+  uiResetFont();
+}
+
 static void runTimelapse() {
   int interval = camSettings.timelapse_interval;
   if (interval < 1) interval = 10;
@@ -1910,38 +1931,33 @@ static void runTimelapse() {
   unsigned long lastCaptureTime = 0;  // 0 = capture immediately on first iteration
   unsigned long lastDisplayUpdate = 0;
 
-  // Draw initial UI chrome (title + footer — redrawn only once)
+  // Static chrome: header + Pause / Stop buttons (redrawn when pause toggles)
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("TIMELAPSE", tft.width() / 2, 16);
-    tft.setTextDatum(top_left);
+    uiDrawHeader("TIMELAPSE", TFT_CYAN, true);
+    drawTimelapseButtons(false);
     xSemaphoreGive(spiMutex);
   }
+  char lastMsg[32] = "";
+  uint16_t lastMsgColor = TFT_GREEN;
 
   while (appState == STATE_TIMELAPSE && !tlStopped) {
-    // ── Consume encoder events ──
+    // ── Input: click / Pause = pause-resume; long press, Stop or back = stop ──
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {  // tap anywhere = pause
+      bool tap = (ev.type == INPUT_TOUCH_TAP);
+      if (ev.type == INPUT_ENC_LONG ||
+          (tap && (TL_STOP_BTN.contains(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y)))) {
+        tlStopped = true;
+      } else if (ev.type == INPUT_ENC_CLICK || (tap && TL_PAUSE_BTN.contains(ev.x, ev.y))) {
         paused = !paused;
-        // Immediate visual feedback for pause toggle
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-          tft.setTextDatum(middle_center);
-          tft.setTextSize(3);
-          if (paused) {
-            tft.setTextColor(TFT_YELLOW);
-            tft.drawString("PAUSED", tft.width() / 2, 70);
-          }
-          tft.setTextDatum(top_left);
+          drawTimelapseButtons(paused);
+          if (paused) drawTimelapseStatus("PAUSED", TFT_YELLOW, -1, captureCount, interval,
+                                          (millis() - startTime) / 1000, lastMsg, lastMsgColor);
           xSemaphoreGive(spiMutex);
         }
         lastDisplayUpdate = 0; // force redraw on resume
-      } else if (ev.type == INPUT_ENC_LONG) {
-        tlStopped = true;
       }
     }
     if (tlStopped) break;
@@ -1961,12 +1977,8 @@ static void runTimelapse() {
     if (sinceCapture >= (unsigned long)interval * 1000) {
       // Show capturing indicator
       if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-        tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(2);
-        tft.setTextColor(TFT_GREEN);
-        tft.drawString("CAPTURING...", tft.width() / 2, 70);
-        tft.setTextDatum(top_left);
+        drawTimelapseStatus("CAPTURING...", TFT_GREEN, 0, captureCount, interval,
+                            (millis() - startTime) / 1000, lastMsg, lastMsgColor);
         xSemaphoreGive(spiMutex);
       }
 
@@ -2008,22 +2020,13 @@ static void runTimelapse() {
         }
         esp_camera_fb_return(fb);
 
-        // Show save result
-        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          tft.fillRect(0, 140, 320, 20, TFT_BLACK);
-          tft.setTextDatum(middle_center);
-          tft.setTextSize(1);
-          if (saved) {
-            tft.setTextColor(TFT_GREEN);
-            char msg[32];
-            snprintf(msg, sizeof(msg), "PIC #%d saved", pictureNumber - 1);
-            tft.drawString(msg, tft.width() / 2, 150);
-          } else {
-            tft.setTextColor(TFT_RED);
-            tft.drawString("Save failed!", tft.width() / 2, 150);
-          }
-          tft.setTextDatum(top_left);
-          xSemaphoreGive(spiMutex);
+        // Remember the save result; it is shown with the next status refresh
+        if (saved) {
+          snprintf(lastMsg, sizeof(lastMsg), "Last: hd_pic_%d.jpg saved", pictureNumber - 1);
+          lastMsgColor = TFT_GREEN;
+        } else {
+          snprintf(lastMsg, sizeof(lastMsg), "Save failed!");
+          lastMsgColor = TFT_RED;
         }
 
         // SD removed during timelapse — stop
@@ -2047,34 +2050,8 @@ static void runTimelapse() {
       }
 
       if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-        // Countdown
-        tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(3);
-        tft.setTextColor(TFT_GREEN);
-        char countBuf[8];
-        snprintf(countBuf, sizeof(countBuf), "%d", remaining);
-        tft.drawString(countBuf, tft.width() / 2, 70);
-
-        // Info line 1: photo count + interval
-        tft.fillRect(0, 100, 320, 35, TFT_BLACK);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_WHITE);
-        char infoBuf[40];
-        snprintf(infoBuf, sizeof(infoBuf), "Photos: %d   Interval: %ds", captureCount, interval);
-        tft.drawString(infoBuf, tft.width() / 2, 110);
-
-        // Info line 2: elapsed time
-        snprintf(infoBuf, sizeof(infoBuf), "Elapsed: %02lu:%02lu",
-                 elapsedSec / 60, elapsedSec % 60);
-        tft.drawString(infoBuf, tft.width() / 2, 125);
-
-        // Footer
-        tft.fillRect(0, 218, 320, 22, TFT_BLACK);
-        tft.setTextColor(0x4208);
-        tft.drawString("Click: Pause  Long: Stop", tft.width() / 2, 228);
-
-        tft.setTextDatum(top_left);
+        drawTimelapseStatus("Next photo in", TFT_WHITE, remaining, captureCount, interval,
+                            elapsedSec, lastMsg, lastMsgColor);
         xSemaphoreGive(spiMutex);
       }
     }
@@ -2085,13 +2062,19 @@ static void runTimelapse() {
   Serial.printf("[TL] Timelapse ended. %d photos in %lus.\n",
                 captureCount, (millis() - startTime) / 1000);
 
-  // Reinit camera to IDLE preview mode and return
-  initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+  // Back to the main menu, like every other screen's "back" (Timelapse selected).
+  // The camera goes off as in all menus; it is re-initialised on exit to the viewfinder.
+  esp_camera_deinit();
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     xSemaphoreGive(spiMutex);
   }
-  appState = STATE_IDLE;
+  if (appState == STATE_TIMELAPSE || appState == STATE_MENU_MAIN) {
+    menuMainSelection = 3;
+    galleryNeedsRedraw = true;
+    appState = STATE_MENU_MAIN;
+    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+  }
 }
 
 // ================= SELF-TIMER COUNTDOWN =================
@@ -2117,14 +2100,8 @@ static void runSelfTimerCountdown() {
   // Draw static chrome: title
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString("SELF TIMER", tft.width() / 2, 30);
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Press shutter to cancel", tft.width() / 2, 225);
-    tft.setTextDatum(top_left);
+    uiDrawHeader("SELF TIMER", TFT_WHITE, false);
+    uiDrawInfoLine("Tap the screen or press the shutter to cancel", SCREEN_H - 16);
     xSemaphoreGive(spiMutex);
   }
 
@@ -2151,15 +2128,16 @@ static void runSelfTimerCountdown() {
 
     // Draw large digit
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-      tft.fillRect(0, 60, 320, 150, TFT_BLACK);
+      tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
       tft.setTextDatum(middle_center);
-      tft.setTextSize(8);
+      tft.setFont(&fonts::Font7);   // 7-segment digits, doubled (~100 px tall)
+      tft.setTextSize(2);
       // Last second: red countdown; otherwise white
       tft.setTextColor(remaining == 1 ? TFT_RED : TFT_WHITE);
       char buf[4];
       snprintf(buf, sizeof(buf), "%d", remaining);
-      tft.drawString(buf, tft.width() / 2, 130);
-      tft.setTextDatum(top_left);
+      tft.drawString(buf, SCREEN_W / 2, 172);
+      uiResetFont();
       xSemaphoreGive(spiMutex);
     }
 
@@ -2197,21 +2175,24 @@ static void runSelfTimerCountdown() {
 
   // Show camera emoji / flash
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRect(0, 60, 320, 150, TFT_BLACK);
+    tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(3);
+    tft.setFont(&fonts::FreeSansBold24pt7b);
     tft.setTextColor(TFT_WHITE);
-    tft.drawString("CLICK!", tft.width() / 2, 130);
-    tft.setTextDatum(top_left);
+    tft.drawString("CLICK!", SCREEN_W / 2, 172);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
 
   // Drain any encoder events that queued up during the countdown before firing.
   { InputEvent _ev; while (xQueueReceive(inputEventQueue, &_ev, 0) == pdTRUE) {} }
 
-  // Back to the camera layout first: savePhotoHighRes() draws "HOLD ON" right
-  // away, and a later layout switch would clear it.
-  applyLayoutForState(STATE_IDLE);
+  // Clear the countdown now: savePhotoHighRes() draws "HOLD ON" over the camera
+  // layout right away, and taskDisplay only redraws the button column.
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    tft.fillScreen(TFT_BLACK);
+    xSemaphoreGive(spiMutex);
+  }
 
   // Return to IDLE then fire photo event.
   // savePhotoHighRes() sets STATE_PHOTO itself; IDLE here lets taskCapture proceed.
@@ -2232,9 +2213,6 @@ void enterMenuMain() {
   vTaskDelay(pdMS_TO_TICKS(150));
   esp_camera_deinit();
   Serial.println("[MENU] Camera deinited for menu");
-  // Switch to the menu's layout now: code running right after this (e.g. the
-  // calibration shortcut) draws immediately. Clear in case the layout is the same.
-  applyLayoutForState(STATE_MENU_MAIN);
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     xSemaphoreGive(spiMutex);
@@ -2254,47 +2232,3 @@ void exitMenuToIdle() {
   appState = STATE_IDLE;
 }
 
-// ================= BOOT ANIMATION =================
-// Retro startup sequence: colour-stepping fade-in of the title text,
-// LED flash accent, and firmware version. Runs once during setup(), ~2 seconds.
-// Uses direct TFT calls (no spiMutex needed — tasks haven't started yet).
-static void runBootAnimation() {
-  tft.fillScreen(TFT_BLACK);
-  delay(200);
-
-  // Fade-in "RETRO CAM" — 6 steps from dark grey to white
-  static const uint16_t fadeSteps[] = {
-    tft.color565(30, 30, 30),
-    tft.color565(70, 70, 70),
-    tft.color565(120, 120, 120),
-    tft.color565(180, 180, 180),
-    tft.color565(230, 230, 230),
-    TFT_WHITE
-  };
-
-  tft.setTextDatum(middle_center);
-  for (int i = 0; i < 6; i++) {
-    tft.setTextSize(4);
-    tft.setTextColor(fadeSteps[i], TFT_BLACK);
-    tft.drawString("RETRO CAM", tft.width() / 2, 100);
-    delay(80);
-  }
-
-  // LED flash — brief camera-flash effect
-  digitalWrite(LED_FLASHLIGHT_PIN, HIGH);
-  delay(120);
-  digitalWrite(LED_FLASHLIGHT_PIN, LOW);
-
-  // Firmware version tag
-  delay(100);
-  tft.setTextSize(2);
-  tft.setTextColor(tft.color565(60, 60, 60));
-  tft.drawString(FIRMWARE_VERSION, tft.width() / 2, 170);
-
-  // Hold for readability
-  delay(800);
-
-  // Clear for next screen
-  //tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(top_left);
-}
