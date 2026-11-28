@@ -42,6 +42,7 @@ Desglose por frame (QVGA RGB565 320×240):
 
 - El límite es la cámara, no el SPI: 230 KB por frame a 40 MHz y 3 bytes/píxel = 47 ms → techo de ~21 FPS por SPI.
 - 24 MHz es el máximo del OV2640. No hay más margen fácil en la cámara.
+- **Los FPS dependen de la luz** (2026-11-28): con poca luz, la exposición automática alarga los frames. Mismo firmware: luz de interior al anochecer `fb_get` 145 → 190 ms (~5–6 FPS); apuntando a una lámpara, ~15 FPS. El firmware anterior da lo mismo en las mismas condiciones. Subir el tope de ganancia del viewfinder de 2× a 8× **no** ayudó (4,9 FPS), así que quedó en 2×. Para comparar mediciones, hacerlas con buena luz.
 - El SPI de la pantalla no puede subir: el ILI9488 no acepta 80 MHz ni 16 bits por SPI.
 
 ## Grabación de video (HVGA 480×320 MJPEG + PCM 16 kHz)
@@ -58,6 +59,7 @@ Efecto del preview que se dibuja durante la grabación (comparte el bus con la S
 - La calidad JPEG del video casi no influye en los FPS (frames de 9,4 KB con q8 contra 5,3 KB con q30, con preview en todos los frames: 4,6 → 5,5 FPS). Quedó fija en 12.
 - Audio: cada frame lleva todo el audio capturado (tamaño variable). Antes se rellenaba con ceros hasta 0,1 s: en un clip de 10,5 s, 46 de 105 bloques tenían relleno (12,6 % del audio). Ahora: `vid_18.avi`, 12,220 s de video = 12,220 s de audio, 0 relleno.
 - Buffer DMA del micrófono: 160 → 320 ms, para cubrir las demoras de la SD.
+- Flush del AVI cada 10 frames (~1 s, para poder recuperar el clip si se corta la energía): **sin medir todavía**; si `[REC] Actual FPS` baja de ~9,8, subir `AVI_FLUSH_FRAMES`.
 - Escrituras en la SD: ~10 KB por frame (~5–8 % del bus). No son el cuello de botella; subir la frecuencia de la SD se descartó (25 MHz es el límite de la especificación).
 
 ## Fotos (HD 1280×720)

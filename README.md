@@ -168,7 +168,10 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 
 ### Viewfinder
 - The 320×240 live preview is on the left. The column on the right shows FPS, SD status (`SD` / `NO SD` / `SD FULL`) and the firmware version, plus the round **shutter** button and the **MENU** button.
-- Touching the preview does nothing, so photos are never taken by accident.
+- Above the preview, on the left: **photos left** on the card (estimated from the free space, the current Photo Quality and the card's cluster size; orange below 20).
+- Below the preview: **GRID** toggles a rule-of-thirds overlay, **FX** cycles the image effect (None, Neg, Gray, Red, Green, Blue, Sepia; same as Settings → Effect). Both are remembered. Their tap zones reach a little into the bottom of the preview.
+- Touching the rest of the preview does nothing, so photos are never taken by accident.
+- **Encoder turn** = next / previous image effect (like FX).
 - **Encoder click** = MENU button = open the main menu.
 - **Hold MENU for 3 s** = start touch calibration.
 
@@ -188,6 +191,8 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - **Green dot** (viewfinder column) = SD ready
 - **Red dot** = card missing, full, or error
 - Recording auto-stops if the card is removed or full
+- Without a card, the camera retries mounting it less and less often (3 s up to every 15 s) so the viewfinder stays smooth; trying to take a photo, record or open a screen that needs the card retries right away
+- **Interrupted videos are repaired:** if the power or the card goes while recording, the clip is fixed the next time the card is mounted (header and index rebuilt from what reached the card; the file is committed about once a second, so at most ~1 s is lost). Recording is blocked while that runs ("FIXING LAST VIDEO")
 
 ### Main Menu
 - Five tiles: **Gallery**, **WiFi Transfer**, **Settings**, **Timelapse**, **Slideshow**. Tap a tile, or turn the encoder to highlight and click.

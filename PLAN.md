@@ -36,6 +36,7 @@
 - [x] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
+- [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---
@@ -228,3 +229,19 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 - [ ] Recorrer cada pantalla con touch (hecho) y con **encoder** (pendiente: el encoder y el shutter físico todavía no se cablearon). La SD sigue funcionando con el touch en el bus (TFT + SD + touch).
 - [x] FPS del viewfinder con el polling del touch activo (debería bajar muy poco).
 - [x] (No hizo falta) Ajustar umbrales en `touch_input.cpp` (`TOUCH_LONG_MS`, `TOUCH_SWIPE_MIN`, `TOUCH_MOVE_TOL`).
+
+## 9. Mejoras de robustez y del viewfinder — ✅ implementado (2026-11-28), sin probar en la placa
+Elegidas por el usuario de una lista de ideas.
+- [x] **Recuperar videos cortados.** Al empezar a grabar, la ruta del clip queda en NVS (`rec`/`open`); `endAVI()` la borra solo si el archivo quedó completo (`RIFF` + tamaño correcto). El recorder hace `flush()` cada `AVI_FLUSH_FRAMES` (10 ≈ 1 s) para que el tamaño llegue al directorio de la FAT. Al montar la SD (o después de un `endAVI()` incompleto), `recoverInterruptedVideo()` recorre los chunks `00dc`/`01wb`, corta el archivo después del último chunk entero (`truncate()` de la VFS) y lo cierra con `endAVI()`. Suelta el bus cada 128 chunks; mientras corre no se puede grabar ("FIXING LAST VIDEO"). Si no tiene frames, lo borra.
+- [x] **Monitor de SD sin tarjeta:** reintenta a los 3, 6, 12 y después cada 15 s (antes cada ~3 s, con el bus tomado ~600 ms). `sdRequestCheck()` fuerza un intento inmediato cuando se intenta sacar una foto, grabar o entrar a algo que necesita la SD.
+- [x] **Barra inferior del viewfinder** (banda negra de 40 px bajo el preview): **GRID** (grilla de tercios dibujada dentro del frame, NVS `cam`/`vfgrid`) y **FX: <efecto>** (recorre `special_effect`, el mismo setting que Settings → Effect). Las zonas de toque suben 24 px dentro del preview para llegar a 64 px. Girar el encoder en el viewfinder también cambia el efecto. Solo en idle; grabando, la banda sigue mostrando el tiempo.
+- [x] **Fotos restantes** arriba a la izquierda: espacio libre − 10 MB de reserva, dividido por (foto + miniatura), cada una redondeada al tamaño de cluster de la SD (leído con `f_getfree`). Usa el tamaño real de la última foto con esa calidad, si no la tabla medida (30/37/59 KB). Naranja con menos de 20.
+
+**A verificar en la placa:**
+- [ ] Grabar y cortar la energía a mitad de la grabación → al arrancar, el log muestra `[REC] Recovered …` y el video se reproduce (galería y VLC; duraciones de audio y video iguales, regla 10).
+- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD REMOVED`; al volver a ponerla, se recupera el clip.
+- [ ] FPS de grabación con el flush cada 1 s (`[REC] Actual FPS`, antes ~9,8).
+- [ ] Sin SD: el viewfinder queda en ~14,8 FPS salvo un tirón cada ~15 s. Al poner la SD y apretar el disparador, se monta enseguida (puede hacer falta un segundo toque).
+- [ ] GRID y FX con el dedo y con el encoder; que se recuerden tras reiniciar. Que el efecto se vea también en la foto HD.
+- [ ] Contador de fotos: valor razonable y que baje al sacar una foto. Log `[SD] Cluster size: …`.
+
