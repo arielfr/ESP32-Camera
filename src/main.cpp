@@ -399,7 +399,7 @@ void vfCycleEffect(int dir) {
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
 }
 
-// Status block at the top of the button column: FPS (or REC + time), SD, version.
+// Status block at the top of the button column: FPS (or REC + time), SD.
 // Caller holds spiMutex.
 static void drawVfStatus(float fps, bool recording) {
   const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
@@ -428,11 +428,6 @@ static void drawVfStatus(float fps, bool recording) {
   dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
            !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : "SD"),
            sdOk ? TFT_WHITE : TFT_RED);
-
-  tft.setTextSize(1);
-  tft.setTextDatum(middle_center);
-  tft.setTextColor(0x4208);
-  tft.drawString(FIRMWARE_VERSION, cx, 78);
 
   if (!recording) drawVfPhotosLeft();
 
@@ -1905,7 +1900,7 @@ static void taskDisplay(void *pvParameters) {
   }
 }
 
-// Refreshes the status block of the camera button column (FPS, SD, version).
+// Refreshes the status block of the camera button column (FPS, SD).
 // Called from taskDisplay whenever the 1-second FPS window elapses; while
 // recording the block is refreshed from the render path instead.
 static void drawStatusBar(float fps) {

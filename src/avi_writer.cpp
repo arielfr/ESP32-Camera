@@ -138,7 +138,7 @@ void endAVI(File &file, int fps, int width, int height) {
   // Contains metadata visible in media players: software, comment.
   file.seek(0, SeekEnd);
 
-  const char *infoSoftware = "Retro Cam firmware " FIRMWARE_VERSION;
+  const char *infoSoftware = "Retro Cam firmware";
   const char *infoComment  = "Retro Cam - XIAO ESP32-S3 Sense";
 
   // Each INFO sub-chunk: 4-byte tag + 4-byte size + string (null-terminated, padded to even)

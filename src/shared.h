@@ -122,9 +122,6 @@ static constexpr uint8_t FX_SOFTWARE[FX_COUNT] = {
 #define REC_PREVIEW_EVERY 3
 #endif
 
-// ================= FIRMWARE VERSION =================
-#define FIRMWARE_VERSION "v1.8"
-
 // ================= WIFI AP CONFIG =================
 // Defaults only: the active credentials live in NVS (see wifi_server.cpp).
 // An empty default password means an open network.
