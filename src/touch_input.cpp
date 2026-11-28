@@ -305,9 +305,11 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
   switch (appState) {
     case STATE_IDLE:
       // The shutter is handled in taskTouch; here MENU (side column) and the
-      // bottom bar: GRID toggles the overlay, FX = encoder turn (next effect).
+      // bottom bar: GRID toggles the overlay, TIMER cycles the self-timer,
+      // FX = encoder turn (next effect).
       if (tap && vfMenuHit(x, y)) emit(INPUT_ENC_CLICK);
       else if (tap && VF_GRID_HIT.contains(x, y)) vfToggleGrid();
+      else if (tap && VF_TIMER_HIT.contains(x, y)) vfCycleTimer();
       else if (tap && VF_FX_HIT.contains(x, y)) emit(INPUT_ENC_CW);
       break;
 

@@ -214,15 +214,18 @@ struct UiRect {
   bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 // Bands above and below the preview (VF_IMG_Y = 40 px each). Top-left: photos
-// left on the card. Bottom: GRID and FX buttons (idle only; while recording the
-// bottom band shows the elapsed time).
+// left on the card. Bottom: GRID, TIMER (self-timer) and FX (effect name) buttons
+// (idle only; while recording the bottom band shows the elapsed time).
 #define VF_BOT_BAND_Y   (VF_IMG_Y + UI_H)            // 280
-static constexpr UiRect VF_GRID_BTN = { 6,   VF_BOT_BAND_Y + 3, 118, 34 };
-static constexpr UiRect VF_FX_BTN   = { 132, VF_BOT_BAND_Y + 3, 182, 34 };
+static constexpr UiRect VF_GRID_BTN  = { 4,   VF_BOT_BAND_Y + 3, 70,  34 };
+static constexpr UiRect VF_TIMER_BTN = { 80,  VF_BOT_BAND_Y + 3, 92,  34 };
+static constexpr UiRect VF_FX_BTN    = { 178, VF_BOT_BAND_Y + 3, 138, 34 };   // "Light Leak" = 120 px
 // The band is only 40 px tall, so the tap zones reach 24 px up into the preview
-// (which ignores taps): 64 px, finger-sized.
-static constexpr UiRect VF_GRID_HIT = { 0,   VF_BOT_BAND_Y - 24, 128, SCREEN_H - VF_BOT_BAND_Y + 24 };
-static constexpr UiRect VF_FX_HIT   = { 128, VF_BOT_BAND_Y - 24, UI_W - 128, SCREEN_H - VF_BOT_BAND_Y + 24 };
+// (which ignores taps): 64 px tall, each at least 77 px wide.
+static constexpr int VF_BAR_HIT_Y = VF_BOT_BAND_Y - 24, VF_BAR_HIT_H = SCREEN_H - VF_BOT_BAND_Y + 24;
+static constexpr UiRect VF_GRID_HIT  = { 0,   VF_BAR_HIT_Y, 77,        VF_BAR_HIT_H };
+static constexpr UiRect VF_TIMER_HIT = { 77,  VF_BAR_HIT_Y, 98,        VF_BAR_HIT_H };
+static constexpr UiRect VF_FX_HIT    = { 175, VF_BAR_HIT_Y, UI_W - 175, VF_BAR_HIT_H };
 
 #define UI_HEADER_H     56                                 // title bar with back button
 static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
@@ -286,15 +289,21 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_COUNT  17
+#define SETTINGS_ID_COUNT 17   // setting ids 0..16 (names / values tables)
+#define SETTINGS_COUNT  15     // rows shown in Settings
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
+// Effect (5) and Self Timer (13) are not listed: they moved to the viewfinder's
+// bottom bar (FX / TIMER). Their ids and NVS keys are unchanged.
 #define SET_ID_PHOTO_Q   8
 #define SET_ID_TOUCH_CAL 16
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 14, 15, SET_ID_TOUCH_CAL
 };
+// Self-timer choices (seconds, 0 = off), cycled by the viewfinder TIMER button
+static constexpr int SELFTIMER_STEPS[] = { 0, 3, 5, 10 };
+static constexpr int SELFTIMER_STEP_COUNT = 4;
 inline int settingId(int row) { return SETTINGS_ORDER[row]; }
 inline int settingRow(int id) {
   for (int r = 0; r < SETTINGS_COUNT; r++) if (SETTINGS_ORDER[r] == id) return r;
@@ -456,6 +465,7 @@ void sdRequestCheck();   // ask taskSDMonitor to try mounting the card now
 // Viewfinder bottom bar (taskInput: encoder in IDLE, touch via translateTouch)
 void vfToggleGrid();          // rule-of-thirds overlay on / off (saved in NVS)
 void vfCycleEffect(int dir);  // next (+1) / previous (-1) image effect (saved)
+void vfCycleTimer();          // self-timer Off -> 3 -> 5 -> 10 s (saved)
 
 // ================= FUNCTION PROTOTYPES — avi_writer.cpp =================
 void startAVI(File &file, int fps, int width, int height);

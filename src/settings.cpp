@@ -142,7 +142,7 @@ void drawMenuMain() {
 // Text for a setting's value (row index i). `editing` matters for the action rows.
 static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   static const char* const wbLabels[] = { "Auto", "Sunny", "Cloud", "Office", "Home" };
-  const int vals[SETTINGS_COUNT] = {
+  const int vals[SETTINGS_ID_COUNT] = {
     camSettings.brightness, camSettings.contrast, camSettings.saturation,
     camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
     camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality,
@@ -185,7 +185,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
 // Browse: tap a row (or turn + click). Edit: - / + buttons (or turn), OK in the header
 // or a tap on the name (or click) confirms, back cancels.
 void drawSettingsMenu() {
-  static const char* const names[SETTINGS_COUNT] = {
+  static const char* const names[SETTINGS_ID_COUNT] = {
     "Brightness", "Contrast", "Saturation", "AE Level",
     "White Balance", "Effect", "H Mirror", "V Flip", "Photo Quality",
     "TL Interval", "Rec Limit", "Flashlight", "Reset Counter",

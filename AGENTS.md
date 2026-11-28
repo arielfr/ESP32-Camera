@@ -57,7 +57,7 @@ Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `
 5. **Memoria:** los buffers grandes van en PSRAM (`ps_malloc`) y se reservan una vez en el boot. Nada de allocs grandes en los loops de las tareas.
 6. **Estado compartido entre núcleos:** usar `std::atomic` o primitivas FreeRTOS.
 7. **Agregar un estado:** sumarlo a `AppState` y manejarlo en `taskInput`, `taskDisplay` y `taskCapture`. El shutter corto siempre tiene que poder volver a IDLE (`emergencyExitToIdle`).
-8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_COUNT` (y `SETTINGS_ORDER`: los ids nuevos van al final; el orden en pantalla lo da esa tabla). Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
+8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_ID_COUNT` (ids) y `SETTINGS_COUNT` (filas visibles), y `SETTINGS_ORDER` (los ids nuevos van al final; el orden en pantalla lo da esa tabla; un id puede no tener fila, como Effect y Self Timer, que están en la barra del viewfinder). Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
 9. **Agregar un ítem al menú principal:** actualizar `MENU_MAIN_ITEMS`.
 10. Si cambiás el formato de AVI o EXIF, mantené consistentes los offsets y tamaños, y verificá el archivo resultante (VLC, `exiftool`, MediaInfo).
 

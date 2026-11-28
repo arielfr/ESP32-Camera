@@ -32,6 +32,7 @@ int pictureNumber = 0;
 TaskHandle_t sdMonitorHandle = NULL;
 std::atomic<uint32_t> sdFreeKB{0};
 std::atomic<uint32_t> sdClusterBytes{32 * 1024};
+static std::atomic<uint32_t> sdCardMB{0};   // raw card size in MB (10^6), for the "SD 64GB" label
 int videoNumber = 0;
 unsigned long recordingStartTime = 0;
 File videoFile;
@@ -291,6 +292,11 @@ static std::atomic<bool> vfApplyPending{false};// taskCapture: re-apply sensor s
 // Size of the last HD photo and its quality, for the remaining-photos estimate
 static std::atomic<uint32_t> lastPhotoBytes{0};
 static std::atomic<int> lastPhotoQuality{-1};
+// Bytes per second of the last recording (file size / duration), for the
+// remaining-video estimate. Until then: ~10 KB frames x TARGET_FPS + 16-bit audio
+// + chunk headers and index (docs/PERFORMANCE.md: frames ~10 KB at quality 12).
+static constexpr uint32_t VIDEO_EST_BPS = 10 * 1024 * TARGET_FPS + AUDIO_SAMPLE_RATE * 2 + 1024;
+static std::atomic<uint32_t> lastVideoBps{0};
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
 
 // Camera screens: preview + button column.
@@ -339,9 +345,13 @@ static void drawVfBottomBar() {
     tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
   };
   button(VF_GRID_BTN, "GRID", vfGridOn);
-  char fx[16];
-  snprintf(fx, sizeof(fx), "FX: %s", FX_NAMES[constrain(camSettings.special_effect, 0, FX_COUNT - 1)]);
-  button(VF_FX_BTN, fx, camSettings.special_effect != 0);
+  // Off: what the button is ("TMR", "FX: None"); on: just the value ("5s", "Sepia")
+  char tmr[12];
+  if (camSettings.selftimer_seconds > 0) snprintf(tmr, sizeof(tmr), "%ds", camSettings.selftimer_seconds);
+  else                                   snprintf(tmr, sizeof(tmr), "TMR");
+  button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0);
+  const int fxi = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
+  button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE);
   tft.setTextDatum(top_left);
 }
 
@@ -363,7 +373,17 @@ static int remainingPhotos() {
   return (int)min<uint64_t>((freeB - SD_RESERVE_BYTES) / per, 999999);   // fits the band
 }
 
-// Top band, left: photos left. Caller holds spiMutex.
+// Minutes of video that still fit on the card (-1 = no card).
+static int remainingVideoMinutes() {
+  if (!globalSDState.isMounted) return -1;
+  const uint64_t freeB = (uint64_t)sdFreeKB.load() * 1024;
+  if (freeB <= SD_RESERVE_BYTES) return 0;
+  const uint32_t bps = lastVideoBps.load() ? lastVideoBps.load() : VIDEO_EST_BPS;
+  return (int)min<uint64_t>((freeB - SD_RESERVE_BYTES) / bps / 60, 999 * 60 + 59);
+}
+
+// Top band: photos left on the left, video time left on the right (red dot =
+// recording time). Caller holds spiMutex.
 static void drawVfPhotosLeft() {
   tft.fillRect(VF_IMG_X, 0, UI_W, VF_IMG_Y, TFT_BLACK);
   const int n = remainingPhotos();
@@ -373,11 +393,21 @@ static void drawVfPhotosLeft() {
   if (n >= 1000) snprintf(num, sizeof(num), "%d.%03d", n / 1000, n % 1000);
   else           snprintf(num, sizeof(num), "%d", n);
   char t[28];
-  snprintf(t, sizeof(t), "%s photo%s left", num, n == 1 ? "" : "s");
+  snprintf(t, sizeof(t), "%s photo%s", num, n == 1 ? "" : "s");   // "left" dropped: no room for both
   tft.setTextSize(2);
   tft.setTextDatum(middle_left);
   tft.setTextColor(n < 20 ? TFT_ORANGE : 0xBDF7);
   tft.drawString(t, VF_IMG_X + 8, VF_IMG_Y / 2);
+
+  const int m = remainingVideoMinutes();
+  char v[16];
+  if (m >= 60) snprintf(v, sizeof(v), "%dh%02dm", m / 60, m % 60);
+  else         snprintf(v, sizeof(v), "%d min", m);
+  tft.setTextDatum(middle_right);
+  tft.setTextColor(m < 5 ? TFT_ORANGE : 0xBDF7);
+  const int right = VF_IMG_X + UI_W - 8;
+  tft.drawString(v, right, VF_IMG_Y / 2);
+  tft.fillCircle(right - tft.textWidth(v) - 12, VF_IMG_Y / 2, 5, TFT_RED);
   tft.setTextDatum(top_left);
 }
 
@@ -387,6 +417,15 @@ void vfToggleGrid() {
   p.begin("cam", false);
   p.putBool("vfgrid", vfGridOn);
   p.end();
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+void vfCycleTimer() {
+  int i = 0;
+  while (i < SELFTIMER_STEP_COUNT && SELFTIMER_STEPS[i] != camSettings.selftimer_seconds) i++;
+  camSettings.selftimer_seconds = SELFTIMER_STEPS[(i + 1) % SELFTIMER_STEP_COUNT];   // unknown -> Off
+  saveCameraSettings();
   vfBarDirty = true;
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
 }
@@ -425,8 +464,14 @@ static void drawVfStatus(float fps, bool recording) {
   tft.drawString(f, cx, 21);
 
   bool sdOk = globalSDState.isMounted && !globalSDState.isFull;
+  // Card size as printed on it: decimal GB from the raw size (a "64GB" card is
+  // ~63.9e9 bytes; the FAT volume is smaller, the counters above show free space)
+  char sdLabel[16] = "SD";
+  const uint32_t mb = sdCardMB.load();
+  if (mb >= 1000)  snprintf(sdLabel, sizeof(sdLabel), "SD %luGB", (unsigned long)((mb + 500) / 1000));
+  else if (mb > 0) snprintf(sdLabel, sizeof(sdLabel), "SD %luMB", (unsigned long)mb);
   dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
-           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : "SD"),
+           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : sdLabel),
            sdOk ? TFT_WHITE : TFT_RED);
 
   if (!recording) drawVfPhotosLeft();
@@ -581,7 +626,10 @@ static void taskSDMonitor(void *pvParameters) {
         uint64_t used = SD.usedBytes();
         uint64_t freeSpace = total - used;
         sdFreeKB = (uint32_t)(freeSpace / 1024);
-        if (!wasMounted) sdClusterBytes = readSdClusterBytes(total);
+        if (!wasMounted) {
+          sdClusterBytes = readSdClusterBytes(total);
+          sdCardMB = (uint32_t)(SD.cardSize() / 1000000ULL);
+        }
 
         if (freeSpace < SD_RESERVE_BYTES) {
           currentFull = true;
@@ -1582,6 +1630,9 @@ static void taskCapture(void *pvParameters) {
           xSemaphoreGive(spiMutex);
         }
         if (fileSize > 0) thumbSaveFromJpeg(recVideoPath, recThumbJpg, thumbLen, fileSize, true);
+        // Real bitrate for the remaining-video estimate (clips of 5 s or more)
+        const uint32_t recMs = millis() - recordingStartTime;
+        if (fileSize > 0 && recMs >= 5000) lastVideoBps = (uint32_t)((uint64_t)fileSize * 1000 / recMs);
       }
 
       // keep the notification visible ~1 s in total

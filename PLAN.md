@@ -251,4 +251,6 @@ Elegidas por el usuario de una lista de ideas.
   - [x] **Paso 2:** el efecto del preview corre en `taskFx` (core 0), en paralelo con el envío SPI del core 1 (antes estaba en `taskDisplay`, con el bus tomado). Sin tercer buffer: mientras `taskFx` trabaja, la captura descarta frames. Los buffers de `sw_effects.cpp` tienen mutex (preview y foto). El usuario lo probó con luz: OK (sin medición por serie). Pendiente opcional: abaratar el cálculo (tabla de ruido, sin bswap por píxel).
 - [x] Encabezados FreeSans gigantes al entrar desde el viewfinder (heredaban `setTextSize(2/3)`): todas las fuentes FreeSans pasan por `uiFont()`, que pone el tamaño en 1.
   - [ ] Probar en la placa los 7 efectos en foto (tiempo, tamaño, que abran en galería, portal y slideshow).
-
+- [x] **Tiempo de video restante** (2026-11-28): a la derecha de la banda superior (punto rojo + `9h12m` / `45 min`), con el bitrate de la última grabación (tamaño / duración, clips de 5 s o más) o ~135 KB/s hasta la primera. El contador de fotos ahora dice `80.081 photos` (sin "left", por espacio). Sin verificar en la placa.
+- [x] **Tamaño de la SD** junto al estado en la columna (`SD 64GB`: GB decimales desde `SD.cardSize()`, como lo dice la tarjeta). Sin verificar en la placa.
+- [x] **Botón TMR** en la barra del viewfinder (Off → 3 → 5 → 10 s) y el botón de efecto muestra solo el nombre. Effect y Self Timer salieron de Settings (15 filas; ids 5 y 13 y sus claves NVS sin cambios, `SETTINGS_ID_COUNT` = 17). Sin verificar en la placa.

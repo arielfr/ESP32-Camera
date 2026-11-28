@@ -10,7 +10,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **Video Recording with Audio** — MJPEG video at 480×320, 10 FPS, with 16 kHz mono PCM audio via the built-in PDM microphone, saved as `.avi`
 - **Live Viewfinder** — Real-time 320×240 RGB565 camera preview (~14.8 FPS) next to a column of touch buttons (shutter, MENU) on the 480×320 TFT
 - **Main Menu** — Touch / encoder main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse and Slideshow (the header back button returns to the viewfinder)
-- **Camera Settings** — On-device configuration of 17 parameters (brightness, contrast, saturation, AE level, white balance, special effects, mirror, flip, photo quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, self-timer, slideshow interval, WiFi reset, touch calibration) with NVS persistence
+- **Camera Settings** — On-device configuration of 15 parameters (brightness, contrast, saturation, AE level, white balance, mirror, flip, photo quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, slideshow interval, WiFi reset, touch calibration) with NVS persistence; the image effect and the self-timer are set from the viewfinder
 - **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter or a tap
 - **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via touch or encoder
 - **Slideshow Mode** — Auto-advance full-screen photo slideshow from the main menu; configurable interval (3 / 5 / 10 s); pause/resume (tap or encoder click), swipe for next/previous, exit with the back button or encoder long press, emergency exit (shutter)
@@ -167,9 +167,9 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - The **shutter button** (physical) exits any menu or gallery screen immediately (emergency exit to the viewfinder); a long press there exits and starts recording.
 
 ### Viewfinder
-- The 320×240 live preview is on the left. The column on the right shows FPS, SD status (`SD` / `NO SD` / `SD FULL`), plus the round **shutter** button and the **MENU** button.
-- Above the preview, on the left: **photos left** on the card (estimated from the free space, the current Photo Quality and the card's cluster size; orange below 20).
-- Below the preview: **GRID** toggles a rule-of-thirds overlay, **FX** cycles the image effect (same as Settings → Effect). Sensor effects: None, Neg, Gray, Sepia. Software effects: Vignette, Grain, Pixel, Old (sepia + vignette + grain), Scanlines, Light Leak and GB Camera (1-bit ordered dither). Effects apply to the preview and photos; videos are always recorded without them. A photo with a software effect takes ~3–8 s more to save (it is decoded, processed and re-encoded) and is several times bigger (up to ~500 KB). Both are remembered. Their tap zones reach a little into the bottom of the preview.
+- The 320×240 live preview is on the left. The column on the right shows FPS, SD status with the card size (`SD 64GB` / `NO SD` / `SD FULL`), plus the round **shutter** button and the **MENU** button.
+- Above the preview: **photos left** on the card on the left (estimated from the free space, the current Photo Quality and the card's cluster size; orange below 20) and **video time left** on the right, after a red dot (from the bitrate of the last recording, ~135 KB/s before the first one; orange below 5 min).
+- Below the preview: **GRID** toggles a rule-of-thirds overlay, **TMR** cycles the self-timer (Off, 3, 5, 10 s; it shows "TMR" when off and the seconds when on) and the third button cycles the image effect (it shows "FX: None" when off and the effect name when on). Sensor effects: None, Neg, Gray, Sepia. Software effects: Vignette, Grain, Pixel, Old (sepia + vignette + grain), Scanlines, Light Leak and GB Camera (1-bit ordered dither). Effects apply to the preview and photos; videos are always recorded without them. A photo with a software effect takes ~3–8 s more to save (it is decoded, processed and re-encoded) and is several times bigger (up to ~500 KB). All three are remembered. Their tap zones reach a little into the bottom of the preview.
 - Touching the rest of the preview does nothing, so photos are never taken by accident.
 - **Encoder turn** = next / previous image effect (like FX).
 - **Encoder click** = MENU button = open the main menu.
@@ -212,15 +212,15 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - Select **Settings** from the main menu. The list shows 4 rows at a time; use the **▲ / ▼** buttons or swipe up / down to scroll a page (encoder: turn).
 - **Tap a row** (encoder: click) to edit it. The row turns yellow with large **−** / **+** buttons (encoder: turn). **OK** in the header, a tap on the row name, or an encoder click confirms and saves to NVS. **<** or a long press cancels the edit and restores the saved value.
 - Leaving the list with **<** or a long press (when not editing) saves and returns to the main menu.
-- The 17 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi, Touch Calib
+- The 15 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Slide Interval, Reset WiFi, Touch Calib (Effect and Self Timer are the FX and TMR buttons of the viewfinder)
 - **Photo Quality:** Normal / High / Best (default Best). Applies to every photo (shutter and timelapse). Measured HD photo sizes: Normal ~30 KB, High ~37 KB, Best ~59 KB, all saved in ~0.15 s. Video uses a fixed JPEG quality (12).
-- **TL Interval:** 5, 10, 15, 30 s, 1, 2, 5, 10 min. **Rec Limit:** off, 30 s, 1, 2, 5, 10, 15 min (even when off, a recording stops by itself at ~15 min, when the AVI index tables are full). **Self Timer:** off, 3, 5, 10 s. **Slide Interval:** 3, 5, 10 s.
+- **TL Interval:** 5, 10, 15, 30 s, 1, 2, 5, 10 min. **Rec Limit:** off, 30 s, 1, 2, 5, 10, 15 min (even when off, a recording stops by itself at ~15 min, when the AVI index tables are full). **Slide Interval:** 3, 5, 10 s.
 - **Reset Counter:** resets the photo and video file counters in NVS to 0, with a two-step confirm (No / YES). Afterwards a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera skips existing filenames automatically, but the gallery order will be wrong until the SD is clean).
 - **Reset WiFi:** restores the default network (`ESP32-Camera`, open), with the same No / YES confirm.
 - **Touch Calib:** starts the four-point calibration immediately. Cancel with a long encoder press; it also times out after 20 s without a touch.
 
 ### Self-Timer
-- Open **Settings → Self Timer** and choose 3, 5 or 10 s (default: Off)
+- Tap **TMR** under the viewfinder: Off → 3 s → 5 s → 10 s (default: Off; remembered)
 - Press the shutter (or tap the on-screen shutter): the screen shows a large countdown digit (red in the last second) with LED blink cues
 - The LED blinks slowly until the last second, then rapidly (classic camera cue)
 - **Tap anywhere or press the shutter** to cancel
