@@ -12,6 +12,7 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 | [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 7,9. | Sin imprimir |
 | [`camera_front.scad`](camera_front.scad) | Frente de la cámara: apoyo para la XIAO Sense y agujero para el lente. Paramétrico. | Sin imprimir; posición y medidas del lente sin medir |
 | [`camera_front.stl`](camera_front.stl) | El mismo frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. | Sin imprimir |
+| [`camera_lens.stl`](camera_lens.stl) | Aro del lente estilo cámara de rollo, pieza aparte (sale de `camera_front.scad` con `part="lens"`). Ø34 × 7. | Sin imprimir |
 | [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), incluido por las dos piezas para que siempre coincidan. No genera STL. | — |
 
 El marco va atrás y el frente adelante; se unen borde contra borde (todavía no tienen tornillos ni guías entre sí).
@@ -25,6 +26,12 @@ openscad -o models/tft35_bezel.stl models/tft35_bezel.scad
 ```bash
 openscad -o models/camera_front.stl models/camera_front.scad
 ```
+
+```bash
+openscad -D 'part="lens"' -o models/camera_lens.stl models/camera_front.scad
+```
+
+Con `-D 'part="assembly"'` se ve el frente con el aro puesto (solo para mirar, no para imprimir).
 
 ### Marco frontal de la pantalla (`tft35_bezel`)
 
@@ -52,7 +59,8 @@ Parámetros por defecto:
 
 - Caja abierta con el mismo contorno y pared que el marco: placa frontal de 2,0 y pared hasta una profundidad total de 25.
 - La XIAO va paralela a la placa frontal, con la placa de expansión (lado de la cámara) hacia adelante. Cuatro esquinas en L la ubican y cuatro apoyos fijan su distancia a la placa, de modo que solo el lente pasa por el agujero redondo y su punta queda 0,5 detrás del frente.
-- Agujero = diámetro del lente + 0,3 por lado, con chaflán de 45° de 1,0 en el frente para no recortar la imagen.
+- Agujero = diámetro del lente + 0,3 por lado. Alrededor, un asiento de 0,8 de profundidad (Ø34,6) para el aro del lente.
+- **Aro del lente** (pieza aparte, estilo cámara de rollo): aro exterior moleteado con el borde biselado y un cono negro de 7 escalones concéntricos que baja hasta el agujero de la cámara. Sobresale 7 del frente. Va aparte porque sobresale (así el frente se sigue imprimiendo boca abajo) y para poder imprimirlo en otro color. Se imprime con la cara trasera sobre la cama, sin soportes, y se pega en el asiento. El cono abre a ~58° del eje; la OV2640 ve ~33° (66° de campo), y el `.scad` no compila si el cono baja de 40°, para no oscurecer las esquinas de la imagen.
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
 - Se imprime boca abajo, sin soportes.
 - Pendiente: sujetar la XIAO (hoy entra a presión; sin traba), acceso al USB-C, unión con el marco (tornillos o guías) y salida de los cables a la pantalla.
@@ -69,9 +77,13 @@ Parámetros por defecto:
 | `plate_t` | 2,0 | |
 | `fit` | 0,3 | |
 | `lens_recess` | 0,5 | |
-| `hole_chamfer` | 1,0 | |
 | `lens_pos` | centro del frente | Visto desde el frente |
 | `corner_t` / `corner_arm` / `corner_extra` / `ledge` | 1,6 / 5,0 / 4,0 / 3,0 | Esquinas en L y apoyos |
+| `trim_d` / `trim_h` (aro: diámetro / cuánto sobresale) | 34,0 / 7,0 | |
+| `trim_ring_w` / `trim_step` / `trim_lip` | 3,5 / 1,0 / 1,0 | Aro exterior: ancho, escalón hacia el cono, borde plano antes del primer escalón |
+| `trim_steps` / `trim_floor` | 7 / 1,0 | Escalones del cono; tramo recto al fondo |
+| `knurl_n` / `knurl_d` | 120 / 0,4 | Moleteado del aro exterior |
+| `trim_seat` (asiento en el frente) | 0,8 | |
 
 ## Componentes
 
