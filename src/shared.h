@@ -130,6 +130,26 @@
 #define THUMB_W            70
 #define THUMB_H            52
 
+// ================= VIEWFINDER LAYOUT =================
+// On panels wider than the UI canvas (ILI9488 480x320) the camera screens use the
+// whole panel: the 320x240 preview on the left, vertically centred, and a column
+// of finger-sized touch buttons on the right. Other screens still use the centred
+// UI_W x UI_H window (see applyUiLayout). On the ST7789 (320x240) nothing changes.
+// Drawing (main.cpp) and touch hit-testing (touch_input.cpp) share these values.
+#define VF_FULLSCREEN   (SCREEN_W > UI_W)
+#define VF_IMG_X        0
+#define VF_IMG_Y        ((SCREEN_H - UI_H) / 2)      // 40 on the ILI9488
+#define VF_PANEL_X      UI_W                         // right-hand button column
+#define VF_PANEL_W      (SCREEN_W - UI_W)            // 160 on the ILI9488
+#define VF_PANEL_CX     (VF_PANEL_X + VF_PANEL_W / 2)
+#define VF_SHUTTER_CY   160                          // shutter button: circle
+#define VF_SHUTTER_R    52                           //   ~16 mm across
+#define VF_SHUTTER_HIT_Y0  96                        // shutter tap zone (whole column width)
+#define VF_SHUTTER_HIT_Y1  226
+#define VF_MENU_Y       240                          // MENU button: 140x68 (~10 mm tall)
+#define VF_MENU_H       68
+#define VF_MENU_HIT_Y0  232                          // MENU tap zone down to the bottom edge
+
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
 #define SETTINGS_COUNT  17
@@ -294,6 +314,14 @@ void startWiFiMode();
 void stopWiFiMode();
 void loadWiFiCredentials(String &ssid, String &pass);
 void resetWiFiCredentials();
+
+// ================= UI LAYOUT — main.cpp =================
+// True while the whole panel is the drawing area (camera screens on the ILI9488).
+extern std::atomic<bool> uiFullScreen;
+void applyUiLayout(bool full);  // switches and clears the panel; takes spiMutex
+// Origin of the camera preview in the active coordinate system (for overlays).
+inline int vfOriginX() { return uiFullScreen.load() ? VF_IMG_X : 0; }
+inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every

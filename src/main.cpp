@@ -235,6 +235,96 @@ void allocateBuffers() {
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
+// ================= UI LAYOUT (full-screen camera vs. 320x240 window) =================
+std::atomic<bool> uiFullScreen{false};
+static std::atomic<bool> vfPanelDirty{false};  // button column needs a full redraw
+static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
+
+// Screens drawn on the whole panel (VF_FULLSCREEN builds). Everything else uses
+// the centred UI_W x UI_H window until it gets its own large layout.
+static bool isCameraScreen(AppState s) {
+  return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
+}
+
+void applyUiLayout(bool full) {
+  if (!VF_FULLSCREEN) return;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    // Clear the whole panel in full mode first, so no border is left behind
+    tft.setFullScreen(true);
+    tft.fillScreen(TFT_BLACK);
+    if (!full) tft.setFullScreen(false);
+    uiFullScreen = full;
+    xSemaphoreGive(spiMutex);
+  }
+  if (full) vfPanelDirty = true;
+  Serial.printf("[TFT] Layout: %s\n", full ? "full screen (camera)" : "320x240 window");
+}
+
+// Right-hand button column of the full-screen camera layout. Caller holds spiMutex.
+static void drawVfSidePanel(bool recording) {
+  const int x0 = VF_PANEL_X, cx = VF_PANEL_CX, cy = VF_SHUTTER_CY, r = VF_SHUTTER_R;
+  tft.fillRect(x0, 0, VF_PANEL_W, SCREEN_H, TFT_BLACK);
+  tft.drawFastVLine(x0, 0, SCREEN_H, 0x2104);
+
+  // Shutter: white ring; grey disc = photo (hold for video), red square = stop
+  tft.fillCircle(cx, cy, r, TFT_WHITE);
+  tft.fillCircle(cx, cy, r - 5, TFT_BLACK);
+  if (recording) tft.fillRoundRect(cx - 22, cy - 22, 44, 44, 6, TFT_RED);
+  else           tft.fillCircle(cx, cy, r - 11, 0xC618);
+
+  // MENU (inactive while recording)
+  tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? TFT_BLACK : 0x2104);
+  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? 0x2104 : 0x7BEF);
+  tft.setTextDatum(middle_center);
+  tft.setTextSize(3);
+  tft.setTextColor(recording ? 0x4208 : TFT_WHITE);
+  tft.drawString("MENU", cx, VF_MENU_Y + VF_MENU_H / 2);
+  tft.setTextDatum(top_left);
+}
+
+// Status block at the top of the button column: FPS (or REC + time), SD, version.
+// Caller holds spiMutex.
+static void drawVfStatus(float fps, bool recording) {
+  const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
+  tft.fillRect(x0, 0, VF_PANEL_W - 1, 90, TFT_BLACK);
+  tft.setTextSize(2);
+
+  // Each line is centred in the column; a dot + label pair is centred as a group.
+  auto dotLabel = [&](int cy, uint16_t dotColor, bool drawDot, const char *label, uint16_t color) {
+    const int dotR = 7, gap = 8;
+    int w = 2 * dotR + gap + tft.textWidth(label);
+    int left = cx - w / 2;
+    if (drawDot) tft.fillCircle(left + dotR, cy, dotR, dotColor);
+    tft.setTextDatum(middle_left);
+    tft.setTextColor(color);
+    tft.drawString(label, left + 2 * dotR + gap, cy);
+  };
+
+  if (recording) {
+    unsigned long e = (millis() - recordingStartTime) / 1000;
+    char t[12];
+    snprintf(t, sizeof(t), "%02d:%02d:%02d", (int)(e / 3600), (int)((e % 3600) / 60), (int)(e % 60));
+    dotLabel(21, TFT_RED, (millis() / 500) % 2 == 0, t, TFT_WHITE);  // blinking REC dot
+  } else {
+    char f[16];
+    snprintf(f, sizeof(f), "FPS %.1f", fps);
+    tft.setTextDatum(middle_center);
+    tft.setTextColor(TFT_GREEN);
+    tft.drawString(f, cx, 21);
+  }
+
+  bool sdOk = globalSDState.isMounted && !globalSDState.isFull;
+  dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
+           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : "SD"),
+           sdOk ? TFT_WHITE : TFT_RED);
+
+  tft.setTextSize(1);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(0x4208);
+  tft.drawString(FIRMWARE_VERSION, cx, 78);
+  tft.setTextDatum(top_left);
+}
+
 // Centred transient message. Pausing taskDisplay during the hold is essential
 // in IDLE — otherwise the next camera frame pushes over the text within ~40 ms
 // and the user only sees a one-frame flash of e.g. "NO SD CARD!".
@@ -244,11 +334,13 @@ void showTFTMessage(const char *msg, uint16_t color, int durationMs) {
   if (pauseDisplay) appState = STATE_PHOTO;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRect(0, 80, 320, 60, TFT_BLACK);
+    // Centred on the camera preview (which is offset on the full-screen layout)
+    const int ox = vfOriginX(), oy = vfOriginY();
+    tft.fillRect(ox, oy + 80, UI_W, 60, TFT_BLACK);
     tft.setTextDatum(middle_center);
     tft.setTextSize(2);
     tft.setTextColor(color);
-    tft.drawString(msg, tft.width() / 2, 110);
+    tft.drawString(msg, ox + UI_W / 2, oy + 110);
     tft.setTextDatum(top_left);
     xSemaphoreGive(spiMutex);
   }
@@ -1259,19 +1351,21 @@ static void taskCapture(void *pvParameters) {
       // show saved/error message
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         if (wasSdStop) {
-          tft.fillScreen(TFT_BLACK);
+          const int ox = vfOriginX(), oy = vfOriginY();
+          tft.fillRect(ox, oy, UI_W, UI_H, TFT_BLACK);
           tft.setTextSize(2);
           tft.setTextColor(TFT_RED);
-          tft.setCursor(20, 90);
+          tft.setCursor(ox + 20, oy + 90);
           tft.print("REC STOPPED");
-          tft.setCursor(20, 120);
+          tft.setCursor(ox + 20, oy + 120);
           tft.print(globalSDState.isMounted ? "SD FULL!" : "SD REMOVED!");
         } else {
-          tft.fillRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
-          tft.drawRoundRect(60, 85, 200, 50, 8, TFT_BLACK);
+          const int ox = vfOriginX(), oy = vfOriginY();
+          tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
+          tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLACK);
           tft.setTextSize(2);
           tft.setTextColor(TFT_BLACK);
-          tft.setCursor(68, 102);
+          tft.setCursor(ox + 68, oy + 102);
           tft.print("VIDEO SAVED #" + String(videoNumber - 1));
         }
         xSemaphoreGive(spiMutex);
@@ -1370,6 +1464,13 @@ static void taskDisplay(void *pvParameters) {
     // wait for a new frame notification (200ms timeout for FPS update even if no frames)
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
 
+    // Camera screens use the whole panel, the rest the 320x240 window. Switching
+    // here, before anything is drawn, keeps every screen in a consistent layout.
+    if (VF_FULLSCREEN) {
+      bool wantFull = isCameraScreen(appState);
+      if (wantFull != uiFullScreen.load()) applyUiLayout(wantFull);
+    }
+
     // Don't render during photo/stopping/wifi — let notifications stay on screen
     if (appState == STATE_PHOTO || appState == STATE_STOPPING || appState == STATE_WIFI_MODE) {
       vTaskDelay(pdMS_TO_TICKS(50));
@@ -1433,25 +1534,48 @@ static void taskDisplay(void *pvParameters) {
 
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.startWrite();
+      const bool full = uiFullScreen.load();
+      const bool rec  = (appState == STATE_RECORDING);
+      const int ox = vfOriginX(), oy = vfOriginY();
 
-      if (appState == STATE_RECORDING) {
-        tft.drawJpg(dispBuf[rs], dispLen[rs], 80, 80, 0, 0, 0, 0, 0.25f);
+      // Full-screen layout: (re)draw the button column when it is new or the
+      // recording state flips (shutter <-> stop, MENU dimmed while recording).
+      if (full && (vfPanelDirty.exchange(false) || rec != vfPanelRec)) {
+        vfPanelRec = rec;
+        drawVfSidePanel(rec);
+        drawVfStatus(fps, rec);
+      }
 
-        // blinking REC icon
-        if ((millis() / 500) % 2 == 0) tft.fillCircle(16, 16, 6, TFT_RED);
-        else tft.fillCircle(16, 16, 6, TFT_BLACK);
+      if (rec) {
+        tft.drawJpg(dispBuf[rs], dispLen[rs], ox + 80, oy + 80, 0, 0, 0, 0, 0.25f);
 
-        // recording duration
-        unsigned long elapsed = (millis() - recordingStartTime) / 1000;
-        char timeStr[12];
-        snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", (int)(elapsed / 3600), (int)((elapsed % 3600) / 60), (int)(elapsed % 60));
-        tft.setTextSize(2);
-        tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.setCursor(30, 6);
-        tft.print(timeStr);
+        if (full) {
+          // REC dot + elapsed time in the button column; 4 Hz is enough for the
+          // blink and the seconds, and keeps SPI time for the preview.
+          static uint32_t lastRecStatus = 0;
+          uint32_t m = millis();
+          if (m - lastRecStatus >= 250) { lastRecStatus = m; drawVfStatus(fps, true); }
+        } else {
+          // blinking REC icon
+          if ((millis() / 500) % 2 == 0) tft.fillCircle(16, 16, 6, TFT_RED);
+          else tft.fillCircle(16, 16, 6, TFT_BLACK);
+
+          // recording duration
+          unsigned long elapsed = (millis() - recordingStartTime) / 1000;
+          char timeStr[12];
+          snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", (int)(elapsed / 3600), (int)((elapsed % 3600) / 60), (int)(elapsed % 60));
+          tft.setTextSize(2);
+          tft.setTextColor(TFT_WHITE, TFT_BLACK);
+          tft.setCursor(30, 6);
+          tft.print(timeStr);
+        }
+      }
+      else if (full) {
+        // idle, full-screen: the whole 320x240 frame in one transfer (no status bar on top)
+        tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
       }
       else {
-        // idle: RGB565 preview
+        // idle: RGB565 preview (bottom 24 rows are covered by the status bar)
         for (int y = 0; y < 216; y++) {
           tft.pushImage(0, y, 320, 1, (uint16_t *)(dispBuf[rs] + y * 320 * 2));
         }
@@ -1479,6 +1603,13 @@ static void taskDisplay(void *pvParameters) {
 // Called from taskDisplay whenever the 1-second FPS window elapses.
 static void drawStatusBar(float fps) {
   if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(10))) return;
+
+  if (uiFullScreen.load()) {
+    // Full-screen layout: status lives in the button column (recording updates it per frame)
+    if (appState != STATE_RECORDING) drawVfStatus(fps, false);
+    xSemaphoreGive(spiMutex);
+    return;
+  }
 
   tft.fillRect(0, 216, 320, 24, TFT_BLACK);
 
@@ -1587,11 +1718,12 @@ static void savePhotoHighRes() {
 
   // Show "HOLD ON..." — taskDisplay skips rendering during STATE_PHOTO
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRoundRect(60, 85, 200, 50, 8, TFT_BLUE);
-    tft.drawRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
+    const int ox = vfOriginX(), oy = vfOriginY();
+    tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLUE);
+    tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
-    tft.setCursor(95, 102);
+    tft.setCursor(ox + 95, oy + 102);
     tft.print("HOLD ON...");
     xSemaphoreGive(spiMutex);
   }
@@ -1676,21 +1808,22 @@ static void savePhotoHighRes() {
 
     // Show result on TFT — separate mutex take
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      const int ox = vfOriginX(), oy = vfOriginY();
       if (saved) {
-        tft.fillRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
-        tft.drawRoundRect(60, 85, 200, 50, 8, TFT_BLACK);
+        tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
+        tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLACK);
         tft.setTextSize(2);
         tft.setTextColor(TFT_BLACK);
-        tft.setCursor(75, 102);
+        tft.setCursor(ox + 75, oy + 102);
         tft.print("PIC SAVED #" + String(pictureNumber - 1));
       } else if (writeErr) {
         tft.setTextSize(2);
-        tft.setCursor(10, 10);
+        tft.setCursor(ox + 10, oy + 10);
         tft.setTextColor(TFT_RED, TFT_BLACK);
         tft.print("WRITE ERROR");
       } else if (sdLost) {
         tft.setTextSize(2);
-        tft.setCursor(10, 10);
+        tft.setCursor(ox + 10, oy + 10);
         tft.setTextColor(TFT_RED, TFT_BLACK);
         tft.print("SD CONNECTION LOST");
       }
@@ -2119,6 +2252,10 @@ static void runSelfTimerCountdown() {
   // Drain any encoder events that queued up during the countdown before firing.
   { InputEvent _ev; while (xQueueReceive(inputEventQueue, &_ev, 0) == pdTRUE) {} }
 
+  // Back to the camera layout first: savePhotoHighRes() draws "HOLD ON" right
+  // away, and a later layout switch would clear it.
+  if (VF_FULLSCREEN) applyUiLayout(true);
+
   // Return to IDLE then fire photo event.
   // savePhotoHighRes() sets STATE_PHOTO itself; IDLE here lets taskCapture proceed.
   appState = STATE_IDLE;
@@ -2138,7 +2275,11 @@ void enterMenuMain() {
   vTaskDelay(pdMS_TO_TICKS(150));
   esp_camera_deinit();
   Serial.println("[MENU] Camera deinited for menu");
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+  if (VF_FULLSCREEN) {
+    // Switch to the 320x240 window now (it also clears the panel): code running
+    // right after this, e.g. the calibration shortcut, draws in window coordinates.
+    applyUiLayout(false);
+  } else if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     xSemaphoreGive(spiMutex);
   }

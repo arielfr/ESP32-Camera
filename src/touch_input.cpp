@@ -21,8 +21,14 @@
 //   self-timer -> virtual shutter button (touchShutterDown), so the existing
 //   shutter logic applies unchanged: tap = photo / stop, hold 1 s = record.
 //
-// Coordinates: raw ADC values are mapped straight to UI coordinates (the
+// Coordinates: raw ADC values are mapped to UI-window coordinates (the centred
 // 320x240 window) with an affine calibration stored in NVS ("touch"/"cal").
+// On the full-screen camera layout (uiFullScreen) the window offset is added
+// back, so events carry whole-panel coordinates there, matching the drawing.
+//
+// Full-screen camera layout: only the shutter button (right column) acts as the
+// shutter and MENU opens the menu; touching the preview does nothing, so photos
+// are never taken by accident.
 
 std::atomic<bool> touchShutterDown{false};
 
@@ -90,10 +96,27 @@ static bool readTouchRaw(bool &pressed, int &rx, int &ry) {
 static void rawToUi(int rx, int ry, int &x, int &y) {
   x = (int)lroundf(touchCal[0] * rx + touchCal[1] * ry + touchCal[2]);
   y = (int)lroundf(touchCal[3] * rx + touchCal[4] * ry + touchCal[5]);
+  if (uiFullScreen.load()) { x += UI_OFF_X; y += UI_OFF_Y; }
 }
 
+// Inside the active drawing area (whole panel or 320x240 window)
 static inline bool insideUi(int x, int y) {
-  return x >= 0 && x < UI_W && y >= 0 && y < UI_H;
+  bool full = uiFullScreen.load();
+  return x >= 0 && x < (full ? SCREEN_W : UI_W) && y >= 0 && y < (full ? SCREEN_H : UI_H);
+}
+
+// Full-screen camera layout hit zones (shared constants in shared.h)
+static inline bool inVfShutter(int x, int y) {
+  return x >= VF_PANEL_X && x < SCREEN_W && y >= VF_SHUTTER_HIT_Y0 && y < VF_SHUTTER_HIT_Y1;
+}
+static inline bool inVfMenu(int x, int y) {
+  return x >= VF_PANEL_X && x < SCREEN_W && y >= VF_MENU_HIT_Y0 && y < SCREEN_H;
+}
+
+// The "MENU" target of the camera screen in the current layout
+static bool onMenuButton(int x, int y) {
+  if (appState != STATE_IDLE || !insideUi(x, y)) return false;
+  return uiFullScreen.load() ? inVfMenu(x, y) : y >= 216;
 }
 
 static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
@@ -104,7 +127,11 @@ static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
 // Should a finger landing at (x, y) act as the shutter button?
 static bool isShutterTouch(int x, int y) {
   AppState st = appState;
-  if (st == STATE_RECORDING || st == STATE_SELFTIMER_COUNTDOWN) return true;
+  if (st == STATE_SELFTIMER_COUNTDOWN) return true;  // anywhere cancels
+  if (uiFullScreen.load()) {
+    return (st == STATE_IDLE || st == STATE_RECORDING) && inVfShutter(x, y);
+  }
+  if (st == STATE_RECORDING) return true;
   // IDLE: the viewfinder area; the bottom status bar (y >= 216) opens the menu.
   return st == STATE_IDLE && insideUi(x, y) && y < 216;
 }
@@ -137,7 +164,7 @@ static void taskTouch(void *) {
         t0 = millis();
         longFired = false;
         calFired = false;
-        onMenuBtn = (appState == STATE_IDLE && insideUi(x, y) && y >= 216);
+        onMenuBtn = onMenuButton(x, y);
         shutterMode = isShutterTouch(x, y);
         if (shutterMode) touchShutterDown = true;
         if (DEBUG_TOUCH) Serial.printf("[TOUCH] down raw=(%d,%d) ui=(%d,%d)%s\n",
@@ -237,8 +264,9 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
 
   switch (appState) {
     case STATE_IDLE:
-      // Viewfinder touches are the shutter (taskTouch); the status bar opens the menu.
-      if (tap && y >= 216) emit(INPUT_ENC_CLICK);
+      // The shutter is handled in taskTouch; here only MENU (side column on the
+      // full-screen layout, bottom status bar otherwise).
+      if (tap && (uiFullScreen.load() ? inVfMenu(x, y) : y >= 216)) emit(INPUT_ENC_CLICK);
       break;
 
     case STATE_MENU_MAIN: {
@@ -461,6 +489,7 @@ static bool fitAxis(const float *rx, const float *ry, const float *v, int n, flo
 
 void runTouchCalibration() {
   if (!HAS_TOUCH) return;
+  if (uiFullScreen.load()) applyUiLayout(false);  // targets are in window coordinates
   touchPaused = true;
   vTaskDelay(pdMS_TO_TICKS(2 * TOUCH_POLL_MS));  // let taskTouch see the flag
   calAborted();                                   // drop stale events

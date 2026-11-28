@@ -149,16 +149,32 @@ public:
 #endif
     setRotation(1);
     fillScreen(TFT_BLACK);   // clears the whole physical panel
+    setFullScreen(false);
+  }
 
+  // Switch the drawable area between the whole panel (SCREEN_W x SCREEN_H) and
+  // the centred UI_W x UI_H window used by screens not yet laid out for the big
+  // panel. Coordinates and width()/height() follow the active area. No-op when
+  // the panel and the UI canvas are the same size. Caller holds spiMutex.
+  void setFullScreen(bool full) {
 #if (SCREEN_W != UI_W) || (SCREEN_H != UI_H)
     auto pcfg = _panel.config();
     // Panel coordinates are native portrait: width <-> landscape height.
-    pcfg.panel_width  = UI_H;
-    pcfg.panel_height = UI_W;
-    pcfg.offset_x = (pcfg.memory_width  - UI_H) / 2;
-    pcfg.offset_y = (pcfg.memory_height - UI_W) / 2;
+    if (full) {
+      pcfg.panel_width  = pcfg.memory_width;
+      pcfg.panel_height = pcfg.memory_height;
+      pcfg.offset_x = 0;
+      pcfg.offset_y = 0;
+    } else {
+      pcfg.panel_width  = UI_H;
+      pcfg.panel_height = UI_W;
+      pcfg.offset_x = (pcfg.memory_width  - UI_H) / 2;
+      pcfg.offset_y = (pcfg.memory_height - UI_W) / 2;
+    }
     _panel.config(pcfg);
     setRotation(1);          // recomputes offsets and logical size
+#else
+    (void)full;
 #endif
   }
 };
