@@ -103,8 +103,13 @@ void endAVI(File &file, int fps, int width, int height) {
   unsigned long duration = millis() - avi_start_time;
   float real_fps = (float)avi_total_frames / (duration / 1000.0f);
   if (real_fps <= 0) real_fps = (float)TARGET_FPS;
-  Serial.printf("[REC] Actual FPS: %.2f, frames: %d, audio chunks: %d\n",
-                real_fps, avi_total_frames, avi_total_audio_chunks);
+  // Log only (the file format is unchanged): quality and average video frame size
+  // help compare Settings > Video Quality values.
+  uint32_t vidBytes = 0;
+  for (int i = 0; avi_frame_sizes && i < avi_total_frames && i < MAX_AVI_FRAMES; i++) vidBytes += avi_frame_sizes[i];
+  Serial.printf("[REC] Actual FPS: %.2f, frames: %d, audio chunks: %d, quality %d, avg frame %.1f KB\n",
+                real_fps, avi_total_frames, avi_total_audio_chunks, camSettings.video_quality,
+                avi_total_frames ? vidBytes / 1024.0f / avi_total_frames : 0.0f);
 
 
 

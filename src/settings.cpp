@@ -11,7 +11,8 @@ void loadCameraSettings() {
   camSettings.special_effect = p.getInt("fx",    0);
   camSettings.hmirror       = p.getInt("hmirr",  1);
   camSettings.vflip         = p.getInt("vflip",  0);
-  camSettings.jpeg_quality  = p.getInt("jpgq",  12);
+  camSettings.jpeg_quality  = p.getInt("jpgq",  PHOTO_JPEG_QUALITY_DEFAULT);
+  camSettings.video_quality = p.getInt("vidq",  VIDEO_JPEG_QUALITY_DEFAULT);
   camSettings.timelapse_interval = p.getInt("tlint", 10);
   camSettings.rec_max_seconds    = p.getInt("reclim", 0);
   camSettings.flashlight_on      = p.getInt("flash", 0);
@@ -33,6 +34,7 @@ void saveCameraSettings() {
   p.putInt("hmirr",  camSettings.hmirror);
   p.putInt("vflip",  camSettings.vflip);
   p.putInt("jpgq",   camSettings.jpeg_quality);
+  p.putInt("vidq",   camSettings.video_quality);
   p.putInt("tlint",  camSettings.timelapse_interval);
   p.putInt("reclim", camSettings.rec_max_seconds);
   p.putInt("flash",  camSettings.flashlight_on);
@@ -108,7 +110,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     camSettings.timelapse_interval, camSettings.rec_max_seconds,
     camSettings.flashlight_on, resetCounterConfirm,
     camSettings.selftimer_seconds, camSettings.slideshow_interval,
-    resetCounterConfirm, 0
+    resetCounterConfirm, 0, camSettings.video_quality
   };
   const int v = vals[i];
   if (i == 12) {                    // Reset counters — action row
@@ -133,6 +135,10 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     else        snprintf(valBuf, n, "%ds", v);
   } else if (i == 14) {             // Slideshow interval
     snprintf(valBuf, n, "%ds", v);
+  } else if (i == SET_ID_PHOTO_Q || i == SET_ID_VIDEO_Q) {
+    // JPEG quality: lower = better. A word makes the inverse scale obvious.
+    const char *w = v <= 6 ? "Max" : v <= 10 ? "High" : v <= 15 ? "Good" : v <= 25 ? "Med" : "Low";
+    snprintf(valBuf, n, "%d %s", v, w);
   } else {
     snprintf(valBuf, n, "%d", v);
   }
@@ -144,9 +150,9 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
 void drawSettingsMenu() {
   static const char* const names[SETTINGS_COUNT] = {
     "Brightness", "Contrast", "Saturation", "AE Level",
-    "White Balance", "Effect", "H Mirror", "V Flip", "JPEG Quality",
+    "White Balance", "Effect", "H Mirror", "V Flip", "Photo Quality",
     "TL Interval", "Rec Limit", "Flashlight", "Reset Counter",
-    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib"
+    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib", "Video Quality"
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -156,9 +162,10 @@ void drawSettingsMenu() {
 
     const int top = settingsScrollTop();
     for (int v = 0; v < SET_VISIBLE && top + v < SETTINGS_COUNT; v++) {
-      const int i = top + v;
+      const int row = top + v;
+      const int i = settingId(row);           // names / values are indexed by id
       const UiRect r = settingsRowRect(v);
-      const bool selected = (i == settingsIndex);
+      const bool selected = (row == settingsIndex);
       const bool editing = selected && settingsEditing;
       const int cy = r.y + r.h / 2;
 

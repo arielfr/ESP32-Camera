@@ -773,7 +773,9 @@ static void handleNavEvent(const InputEvent &ev) {
       break;
 
     case STATE_SETTINGS: {
-      // Settings menu: browse or edit camera parameters
+      // Settings menu: browse or edit camera parameters.
+      // settingsIndex is the row on screen; sid is the setting it shows.
+      const int sid = settingId(settingsIndex);
       if (!settingsEditing) {
         // Browsing mode: CW/CCW move highlight, CLICK enters edit
         if (ev.type == INPUT_ENC_CW) {
@@ -784,7 +786,7 @@ static void handleNavEvent(const InputEvent &ev) {
           settingsIndex = (settingsIndex + SETTINGS_COUNT - 1) % SETTINGS_COUNT;
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-        } else if (ev.type == INPUT_ENC_CLICK && settingsIndex == 16) {
+        } else if (ev.type == INPUT_ENC_CLICK && sid == SET_ID_TOUCH_CAL) {
           // Touch calibration (index 16) — runs immediately, no edit mode
           runTouchCalibration();
           galleryNeedsRedraw = true;
@@ -806,7 +808,7 @@ static void handleNavEvent(const InputEvent &ev) {
         // Editing mode: CW/CCW adjust value, CLICK confirms
 
         // Special case: counter reset (index 12) — action-type setting
-        if (settingsIndex == 12) {
+        if (sid == 12) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
             resetCounterConfirm = 1 - resetCounterConfirm;
             galleryNeedsRedraw = true;
@@ -862,7 +864,7 @@ static void handleNavEvent(const InputEvent &ev) {
         }
 
         // Special case: WiFi reset (index 15) — action-type setting, same flow
-        if (settingsIndex == 15) {
+        if (sid == 15) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
             resetCounterConfirm = 1 - resetCounterConfirm;
           } else if (ev.type == INPUT_ENC_CLICK) {
@@ -880,7 +882,7 @@ static void handleNavEvent(const InputEvent &ev) {
 
         int *val = nullptr;
         int lo = 0, hi = 0;
-        switch (settingsIndex) {
+        switch (sid) {
           case 0: val = &camSettings.brightness;    lo = -2; hi = 2; break;
           case 1: val = &camSettings.contrast;      lo = -2; hi = 2; break;
           case 2: val = &camSettings.saturation;    lo = -2; hi = 2; break;
@@ -889,7 +891,8 @@ static void handleNavEvent(const InputEvent &ev) {
           case 5: val = &camSettings.special_effect; lo = 0; hi = 6; break;
           case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
           case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
-          case 8: val = &camSettings.jpeg_quality;  lo = 4;  hi = 63; break;
+          case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
+          case SET_ID_VIDEO_Q: val = &camSettings.video_quality; break;
           case 9: val = &camSettings.timelapse_interval; break;
           case 10: val = &camSettings.rec_max_seconds;  break;
           case 11: val = &camSettings.flashlight_on; lo = 0; hi = 1; break;
@@ -899,28 +902,38 @@ static void handleNavEvent(const InputEvent &ev) {
         if (val) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
             bool cw = (ev.type == INPUT_ENC_CW);
-            if (settingsIndex == 9) {
+            if (sid == SET_ID_PHOTO_Q || sid == SET_ID_VIDEO_Q) {
+              // JPEG quality presets (lower = better). Video stops at 8: below
+              // that HVGA frames get big enough to slow recording further.
+              static const int pq[] = {4, 6, 8, 10, 12, 15, 20, 30, 40, 63};
+              static const int vq[] = {8, 10, 12, 15, 20, 25, 30, 40};
+              const int *p = (sid == SET_ID_PHOTO_Q) ? pq : vq;
+              int n = (sid == SET_ID_PHOTO_Q) ? 10 : 8, ci = n - 1;
+              for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } }
+              if (cw && ci < n-1) *val = p[ci+1];
+              else if (!cw && ci > 0) *val = p[ci-1];
+            } else if (sid == 9) {
               // Timelapse interval: step through presets
               static const int p[] = {5,10,15,30,60,120,300,600};
               int n = 8, ci = 0;
               for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
               if (cw && ci < n-1) *val = p[ci+1];
               else if (!cw && ci > 0) *val = p[ci-1];
-            } else if (settingsIndex == 10) {
+            } else if (sid == 10) {
               // Rec duration limit: step through presets
               static const int p[] = {0,30,60,120,300,600,900};
               int n = 7, ci = 0;
               for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
               if (cw && ci < n-1) *val = p[ci+1];
               else if (!cw && ci > 0) *val = p[ci-1];
-            } else if (settingsIndex == 13) {
+            } else if (sid == 13) {
               // Self-timer: 0 (off), 3, 5, 10 seconds
               static const int sp[] = {0, 3, 5, 10};
               int sn = 4, sci = 0;
               for (int i = 0; i < sn; i++) { if (sp[i] >= *val) { sci = i; break; } if (i == sn-1) sci = sn-1; }
               if (cw && sci < sn-1) *val = sp[sci+1];
               else if (!cw && sci > 0) *val = sp[sci-1];
-            } else if (settingsIndex == 14) {
+            } else if (sid == 14) {
               // Slideshow interval: 3, 5, 10 seconds
               static const int slp[] = {3, 5, 10};
               int sln = 3, slci = 0;
@@ -978,6 +991,7 @@ static inline bool shutterIsPressed() {
 static void taskInput(void *pvParameters) {
   bool lastShutter = HIGH;
   unsigned long shutterPressTime = 0;
+  bool pressBeganRecording = false;  // press started while already recording (= a stop press)
 
   auto sendEvent = [](InputEventType t) {
     InputEvent e = { t };
@@ -998,13 +1012,24 @@ static void taskInput(void *pvParameters) {
     // ── SHUTTER press edge ──
     if (lastShutter == HIGH && shutterNow == LOW) {
       shutterPressTime = millis();
+      pressBeganRecording = (appState == STATE_RECORDING);
     }
 
     // ── SHUTTER release edge ──
     if (lastShutter == LOW && shutterNow == HIGH) {
       unsigned long dur = millis() - shutterPressTime;
 
-      if (dur < 1000) {
+      if (appState == STATE_RECORDING) {
+        // Any press stops recording (after the 2 s minimum), short or long. While
+        // recording the touch is read only ~5x/s, so its release is seen ~0.6 s
+        // late and a normal tap on STOP looked like a long press and was ignored.
+        // Only a press that began during recording: releasing the hold that
+        // started it must not stop it.
+        if (pressBeganRecording && millis() - recordingStartTime > 2000) {
+          xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
+          sendEvent(INPUT_BTN_SHORT);
+        }
+      } else if (dur < 1000) {
         // Short press
         if (appState == STATE_IDLE) {
           // Take photo — respect self-timer if configured
@@ -1032,10 +1057,6 @@ static void taskInput(void *pvParameters) {
         } else if (appState == STATE_SELFTIMER_COUNTDOWN) {
           // Shutter press during countdown cancels it
           appState = STATE_IDLE;
-        } else if (appState == STATE_RECORDING && millis() - recordingStartTime > 2000) {
-          // Stop recording
-          xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
-          sendEvent(INPUT_BTN_SHORT);
         } else if (appState == STATE_TIMELAPSE) {
           // Safe exit: use intermediate state so runTimelapse() handles camera cleanup.
           // Don't call emergencyExitToIdle() — it would race with camera ops in runTimelapse.
@@ -1115,7 +1136,7 @@ static void taskInput(void *pvParameters) {
             handleNavEvent(click);                 // IDLE -> main menu
             menuMainSelection = 2;
             handleNavEvent(click);                 // menu -> Settings
-            settingsIndex = 16;
+            settingsIndex = settingRow(SET_ID_TOUCH_CAL);
             handleNavEvent(click);                 // Touch Calib row -> calibrate
           }
           continue;
@@ -1272,7 +1293,7 @@ static void taskCapture(void *pvParameters) {
     if ((bits & EVT_START_RECORDING) && appState == STATE_IDLE) {
       xEventGroupClearBits(appEvents, EVT_START_RECORDING | EVT_STOP_RECORDING | EVT_SD_STOP);
 
-      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, REC_JPEG_QUALITY);
+      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, camSettings.video_quality);  // Settings > Video Quality
 
       bool started = false;
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -1672,7 +1693,8 @@ static void savePhotoHighRes() {
 
   Serial.println("--- HD Mode Start ---");
 
-  initCamera(PHOTO_MODE, PHOTO_RESOLUTION, REC_JPEG_QUALITY);
+  const uint32_t tPhotoStart = millis();   // for the timing log below
+  initCamera(PHOTO_MODE, PHOTO_RESOLUTION, camSettings.jpeg_quality);  // Settings > Photo Quality
 
   // warm up
   camera_fb_t *fb = NULL;
@@ -1706,7 +1728,8 @@ static void savePhotoHighRes() {
           pictureNumber++;
           path = "/hd_pic_" + String(pictureNumber) + ".jpg";
         }
-        Serial.printf("Saving (%u bytes): %s\n", fb->len, path.c_str());
+        Serial.printf("Saving (%u bytes, quality %d): %s\n", fb->len, camSettings.jpeg_quality, path.c_str());
+        const uint32_t tWriteStart = millis();
 
         File file = SD.open(path.c_str(), FILE_WRITE);
         if (file) {
@@ -1725,7 +1748,9 @@ static void savePhotoHighRes() {
           if (writeOk && file.write(fb->buf + 2, remaining) != remaining) writeOk = false;
           file.close();
           if (writeOk) {
-            Serial.println("SUCCESS!");
+            // Capture = camera re-init + exposure warm-up + grab; write = SD only
+            Serial.printf("SUCCESS! capture %lu ms, SD write %lu ms\n",
+                          (unsigned long)(tWriteStart - tPhotoStart), (unsigned long)(millis() - tWriteStart));
             pictureNumber++;
             { Preferences p; p.begin("cnt", false); p.putInt("pic", pictureNumber); p.end(); }
             saved = true;

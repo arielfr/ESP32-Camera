@@ -71,7 +71,10 @@
 #define VIDEO_RESOLUTION  FRAMESIZE_HVGA
 #define IDLE_MODE         PIXFORMAT_RGB565
 #define IDLE_RESOLUTION   FRAMESIZE_QVGA
-#define REC_JPEG_QUALITY  12
+// JPEG quality: lower number = better quality, bigger files. Photos and video use
+// the "Photo Quality" / "Video Quality" settings (defaults below).
+#define PHOTO_JPEG_QUALITY_DEFAULT 12
+#define VIDEO_JPEG_QUALITY_DEFAULT 12
 #define IDLE_JPEG_QUALITY 0
 
 // ================= FIRMWARE VERSION =================
@@ -219,7 +222,21 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_COUNT  17
+#define SETTINGS_COUNT  18
+// Rows are shown in this order; values are setting ids (the indices used by the
+// settings code and the value table). New ids go at the end so existing ids keep
+// their meaning; the table places them where they belong on screen.
+#define SET_ID_PHOTO_Q   8
+#define SET_ID_VIDEO_Q   17
+#define SET_ID_TOUCH_CAL 16
+static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
+  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, SET_ID_VIDEO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
+};
+inline int settingId(int row) { return SETTINGS_ORDER[row]; }
+inline int settingRow(int id) {
+  for (int r = 0; r < SETTINGS_COUNT; r++) if (SETTINGS_ORDER[r] == id) return r;
+  return 0;
+}
 
 // ================= APP STATE & EVENTS =================
 enum AppState {
@@ -282,7 +299,8 @@ struct CameraSettings {
   int special_effect;      // 0=None 1=Neg 2=Gray 3=Red 4=Green 5=Blue 6=Sepia
   int hmirror;             // 0/1      (default: 1)
   int vflip;               // 0/1      (default: 0)
-  int jpeg_quality;        // 4=Max..63=Low, inverse scale (default: 12)
+  int jpeg_quality;        // photos (HD + timelapse): 4=best..63=worst (default: 12)
+  int video_quality;       // video frames (HVGA): 8=best..40=worst (default: 12)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
   int flashlight_on;       // 0=off, 1=on (default: 0) — GPIO4 LED output
@@ -386,7 +404,8 @@ void resetWiFiCredentials();
 inline int vfOriginX() { return VF_IMG_X; }
 inline int vfOriginY() { return VF_IMG_Y; }
 
-// First settings index shown (the selection is kept visible). Shared by drawing and touch.
+// First settings row shown (the selection is kept visible). Shared by drawing and touch.
+// settingsIndex is a row (display position); settingId(row) gives the setting.
 inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsIndex - SET_VISIBLE + 1 : 0; }
 
 // ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
