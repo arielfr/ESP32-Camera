@@ -109,31 +109,26 @@ TFT, touch and SD share one SPI bus (`SPI2_HOST`), so every access in the firmwa
 
 ## 3D Printable Parts
 
-> **These parts are for the original 2.0" ST7789 build and do not fit the 3.5" ILI9488 module used by this fork.** They are kept for reference (and for the XIAO case and the button / knob parts, which are still usable). A case for the 3.5" module has not been designed yet.
+Models, their parameters and the component dimensions used to design them are documented in [`models/README.md`](models/README.md) (in Spanish). The case of the original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository. A full case for the 3.5" module has not been designed yet.
 
-STL files are in the [`models/`](models/) directory; the XIAO case and accessory parts are sourced from the community.
-
-### Camera case for the original 2.0" display (included in repo)
+### Front bezel for the 3.5" display (not test-printed yet)
 
 | File | Description |
 |---|---|
-| [`box_final.stl`](models/box_final.stl) | Main body / enclosure box |
-| [`cam_final.stl`](models/cam_final.stl) | Front camera mount |
-| [`2inc_tft_final.stl`](models/2inc_tft_final.stl) | Rear TFT display frame (2.0" ST7789; does not fit the 3.5" module) |
+| [`tft35_bezel.scad`](models/tft35_bezel.scad) | Parametric source (OpenSCAD): module dimensions from the MSP3520 outline drawing, insert size, clearances |
+| [`tft35_bezel.stl`](models/tft35_bezel.stl) | Exported with the default parameters |
 
-**Assembly hardware:** 8× M3×5.75 brass heat-set inserts + 8× M3×5 screws.
+The bezel frames the glass and the module PCB sits behind it, inside the perimeter wall. **Assembly:** 4× M3 brass heat-set inserts (default: 4 mm long, 4.0 mm hole) melted into the bosses from the back, and 4× M3×6 screws through the PCB mounting holes. Prints face down without supports. Measure your module and adjust the parameters before printing.
 
-### XIAO ESP32-S3 Sense Case
-
-| File | Source |
-|---|---|
-| [`xiao_case_right.stl`](models/xiao_case_right.stl) | [XIAO Sense Case – Printables #681623](https://www.printables.com/model/681623-xiao-sense-case-seeed-studio-xiao-esp32s3-sense-ca) |
-| [`xiao_case_left.stl`](models/xiao_case_left.stl) | Same source (left half) |
-
-### External Parts (MakerWorld)
+### Community parts
 
 | Part | Link |
 |---|---|
+| XIAO ESP32-S3 Sense case | [Printables #681623](https://www.printables.com/model/681623-xiao-sense-case-seeed-studio-xiao-esp32s3-sense-ca) |
+| Shutter Button Assembly (18 mm cap for 6 mm push button) | [MakerWorld #628744](https://makerworld.com/tr/models/628744-18mm-button-assembly-for-6mm-push-buttons) |
+| EC11 Encoder Knob (split shaft) | [MakerWorld #2430821](https://makerworld.com/tr/models/2430821-ec11-encoder-knob-split-shaft) |
+
+---|---|
 | Shutter Button Assembly (18 mm cap for 6 mm push button) | [MakerWorld #628744](https://makerworld.com/tr/models/628744-18mm-button-assembly-for-6mm-push-buttons) |
 | EC11 Encoder Knob (split shaft) | [MakerWorld #2430821](https://makerworld.com/tr/models/2430821-ec11-encoder-knob-split-shaft) |
 

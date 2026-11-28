@@ -38,7 +38,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
 
-Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (STL de la carcasa del hardware original), `images/` (fotos de la carcasa y diagrama de conexiones del hardware original, ya no referenciados en el README) y `connections.fzz` (diagrama Fritzing del original). No son código.
+Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (piezas imprimibles: hoy solo el marco frontal de la pantalla, `tft35_bezel.scad` + su STL. **`models/README.md` es el registro** de cada modelo, sus parámetros y las medidas de los componentes con que se diseñó: si agregás o cambiás un modelo, o medís un componente, actualizalo. Si cambiás un `.scad`, regenerá su STL con `openscad -o models/<nombre>.stl models/<nombre>.scad`), `images/` (fotos de la carcasa y diagrama de conexiones del hardware original, ya no referenciados en el README) y `connections.fzz` (diagrama Fritzing del original). No son código.
 
 ## Arquitectura
 - **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input, monitor de SD y `taskFx` (efecto por software del preview) en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
