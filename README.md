@@ -33,8 +33,8 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **On-Device Gallery** — Browse photos and videos in a **4×3 thumbnail grid** (12 items per page); drill into a full-screen detail view with encoder click; video thumbnails show a play icon overlay; page indicator shows current position
 - **Silent Video Playback** — Plays AVI recordings on the TFT by parsing MOVI JPEG chunks; frame timing derived from the AVI header's `microSecPerFrame` for accurate real-time speed; pause/resume/stop via encoder
 - **File Deletion** — Delete photos and videos directly from the device with a confirmation dialog
-- **Reliable AVI Encoding** — Accurate `idx1` index table built from actual chunk write order; `microSecPerFrame` derived from declared target FPS; `endAVI()` safely handles SD removal mid-recording
-- **A/V Synchronisation** — I2S DMA geometry tuned to drain exactly one video frame's worth of audio per read (`AUDIO_BYTES_PER_FRAME = 3200` bytes, 10×320-byte DMA slots); fixes cumulative drift
+- **Reliable AVI Encoding** — Accurate `idx1` index table built from actual chunk write order (written in 8 KB batches); recording stops automatically before the index tables fill up (~15 min); `endAVI()` safely handles SD removal mid-recording
+- **A/V Synchronisation** — variable-size audio chunks (no padding) and a video rate derived from the audio duration, so audio and video always last the same
 - **Atomic Multi-Core Synchronisation** — `std::atomic<int>` for all inter-core display-buffer state, preventing SMP data races
 - **PSRAM Efficiency** — Separate `DISP_BUF_SIZE` (160 KB) and `REC_BUF_SIZE` (80 KB) buffer pools save 240 KB PSRAM; AVI metadata arrays allocated once at boot and `memset` per session
 
@@ -291,24 +291,17 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 |---|---|---|---|
 | Format | RGB565 | JPEG | JPEG |
 | Resolution | QVGA 320×240 | HD 1280×720 | HVGA 480×320 |
-| Target FPS | — | — | 10 |
-| JPEG Quality | — | 12 | 12 |
+| Target FPS | ~15 (camera-limited) | — | 10 (paced) |
+| JPEG Quality | — | Settings → Photo Quality (Best 4 / High 8 / Normal 12) | 12 |
+| Camera XCLK | 24 MHz | 24 MHz | 24 MHz |
 
 ### A/V Synchronisation
 
-Audio timing is pinned exactly to video frame rate:
-
-```
-AUDIO_SAMPLE_RATE       = 16 000 Hz
-TARGET_FPS              = 10
-AUDIO_SAMPLES_PER_FRAME = 1 600
-AUDIO_BYTES_PER_FRAME   = 3 200
-
-I2S DMA: dma_frame_num=160 → 320 bytes/slot
-         3200 / 320 = 10 slots = exactly 1 video frame interval
-```
-
-Every video frame always receives one audio chunk (zero-padded if the DMA hasn't filled completely). `microSecPerFrame` in the AVI header is written from `TARGET_FPS`, not a variable post-recording average.
+- Video frames are paced to exactly `TARGET_FPS` (10) in the capture task.
+- Each video frame is followed by **all** the audio captured since the previous one (variable-size chunk, no zero padding — padding caused audible pops).
+- At the end, the video rate in the AVI header (`rate/scale` with 1/1000 fps resolution, and `microSecPerFrame`) is derived from the audio duration, so both streams last exactly the same.
+- I2S DMA ring: 32 × 320 bytes = 320 ms, enough to ride out SD write stalls.
+- While recording, the on-screen preview shows 1 of every 3 frames (`REC_PREVIEW_EVERY`) so the SD card gets the shared SPI bus; this took recording from ~5 to ~10 FPS.
 
 ### File Storage
 
@@ -322,13 +315,14 @@ Every video frame always receives one audio chunk (zero-padded if the DMA hasn't
 | Task | Core | Priority | Stack | Responsibility |
 |---|---|---|---|---|
 | taskSDMonitor | 0 | 1 | 4 KB | SD health, free space, removal detection (skips SPI polling during recording) |
-| taskInput | 0 | 2 | 4 KB | Button/encoder debounce, menu state machine |
+| taskInput | 0 | 2 | 6 KB | Button/encoder debounce, menu state machine (touch gestures are translated here), touch calibration |
+| taskTouch | 0 | 5 | 4 KB | XPT2046 polling (Arduino SPI driver), gestures, virtual shutter |
 | taskRecorder | 0 | 4 | 8 KB | SD write, I2S audio read, AVI chunk output |
 | taskDisplay | 1 | 3 | 16 KB | TFT frame rendering, menus, gallery UI, video playback |
 | taskCapture | 1 | 6 | 8 KB | Camera capture, state transitions, display/recorder buffer copy |
 
 **Synchronisation primitives:**
-- `spiMutex` — serialises all SPI bus access (TFT + SD share `SPI2_HOST`)
+- `spiMutex` — serialises all SPI bus access (TFT, SD and touch share `SPI2_HOST`)
 - `std::atomic<int>` — dispWriteSlot, dispReadSlot, dispRendering (inter-core display state)
 - `recFrameQueue` — decouples capture from SD write (3-slot PSRAM pool)
 - `recPoolFree` semaphore — backpressure: slows capture when SD is slow
@@ -351,19 +345,21 @@ Components are soldered on perfboard, powered by a 3.7 V 18650 Li-ion cell.
 | Inverted colours on TFT | Toggle `pcfg.invert` in `initCamera()` |
 | SD not detected | FAT32 format; < 32 GB recommended; check GPIO 21 CS |
 | AVI won't play | Use VLC; some players don't support MJPEG in AVI |
-| Green / overexposed viewfinder after long use | A camera watchdog reinits the OV2640 every 30 s in IDLE mode to prevent AEC/AGC gain drift; if it occurs before the watchdog fires, press the encoder to enter and exit the menu (this triggers a camera reinit) |
+| Green / overexposed viewfinder after long use | Every 30 s in IDLE a watchdog re-applies the sensor settings and restarts AEC/AGC/AWB (no camera re-init). If the tint persists, enter and exit the menu (this re-inits the camera) and report it: the watchdog can go back to a full re-init |
 
 ---
 
 ## Performance
 
+Measured on the ILI9488 build (details and methodology in [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)):
+
 | Metric | Typical value |
 |---|---|
-| Viewfinder FPS | 15–25 FPS |
-| Photo save time | 3–5 seconds |
-| Video recording FPS | 9–10 FPS |
-| RAM usage | ~18.0% of 320 KB |
-| Flash usage | ~38.5% of 3.3 MB |
+| Viewfinder FPS | ~14.8 FPS (camera-limited) |
+| Photo capture | ~1.2 s (+ ~0.15 s SD write) |
+| Video recording FPS | ~9.8 FPS (paced to 10), audio and video in sync |
+| Gallery page (12 thumbnails) | ~0.45 s |
+| RAM usage | ~22% of 320 KB |
 
 ---
 

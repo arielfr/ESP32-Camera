@@ -28,7 +28,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `display_config.h` | **Único lugar con código específico del panel.** Pines TFT y touch, clase `LGFX`, `SCREEN_W/H` (480×320), `UI_W/H` (tamaño del preview, 320×240) e `initDisplay()`. |
 | `main.cpp` | `setup()`, tareas FreeRTOS, ISRs del encoder, init de cámara y micrófono, máquina de estados del input (`handleNavEvent`), viewfinder, foto HD, timelapse, self-timer. |
 | `settings.cpp` | `CameraSettings` en NVS, `applySettings()`, UI del menú principal y de los settings. |
-| `gallery.cpp` | Galería (grilla y detalle), caché de miniaturas en PSRAM y en la SD (`/.thumbs`; al borrar un archivo llamar a `thumbCacheInvalidate` y `thumbRemoveFile`), extracción de frames de AVI, reproducción de video, slideshow. |
+| `gallery.cpp` | Galería (grilla y detalle), miniaturas guardadas en la SD (`/.thumbs`, se generan al sacar la foto; al borrar un archivo llamar a `thumbRemoveFile`), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
@@ -36,7 +36,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
 
-Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.
+Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.
 
 ## Arquitectura
 - **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input y monitor de SD en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
@@ -60,7 +60,7 @@ Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connect
 
 ## Convenciones
 - Logs por `Serial.printf` con prefijo de módulo: `[TFT]`, `[REC]`, `[WIFI]`, `[EXIF]`, `[ERR]`…
-- Flags de debug en `shared.h` (`DEBUG_INPUT`, `DEBUG_BOOT_DELAY`): dejarlos en 0 al commitear.
+- Flags de debug en `shared.h` (`DEBUG_INPUT`, `DEBUG_BOOT_DELAY`, `DEBUG_TOUCH`, `DEBUG_PERF`): dejarlos en 0 al commitear. `DEBUG_TOUCH` y `DEBUG_PERF` se pueden activar sin editar: `PLATFORMIO_BUILD_FLAGS=-DDEBUG_PERF=1`.
 - Comentarios del código en inglés, explicando el *por qué*. La documentación del fork (`AGENTS.md`, `PLAN.md`) va en español.
 - Al cambiar comportamiento visible para el usuario o el cableado, actualizar `README.md`.
 - Commits chicos y descriptivos, en inglés.
