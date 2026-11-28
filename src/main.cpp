@@ -48,6 +48,11 @@ int recPoolWriteIdx = 0;
 
 // Audio
 int16_t *audioRecBuf = nullptr;
+// Copy of recorded frame 12 (the gallery's video thumbnail frame, ~1.2 s in), so
+// the thumbnail can be built when recording stops instead of on first view.
+static uint8_t *recThumbJpg = nullptr;
+static std::atomic<size_t> recThumbLen{0};
+static char recVideoPath[GALLERY_NAME_LEN] = "";
 i2s_chan_handle_t i2s_rx_handle = NULL;
 
 // Gallery state
@@ -235,6 +240,8 @@ void allocateBuffers() {
   }
   audioRecBuf = (int16_t*)ps_malloc(AUDIO_REC_BUF_SIZE);
   if (!audioRecBuf) Serial.println("[ERR] audioRecBuf alloc failed!");
+  recThumbJpg = (uint8_t*)ps_malloc(REC_BUF_SIZE);
+  if (!recThumbJpg) Serial.println("[ERR] recThumbJpg alloc failed!");
 
   // AVI metadata arrays: allocated ONCE at boot to prevent PSRAM heap fragmentation.
   // startAVI() only clears them with memset; endAVI() never frees them.
@@ -1316,6 +1323,8 @@ static void taskCapture(void *pvParameters) {
           path = "/vid_" + String(videoNumber) + ".avi";
         }
         Serial.printf("Video Start: %s\n", path.c_str());
+        strncpy(recVideoPath, path.c_str(), sizeof(recVideoPath) - 1);
+        recThumbLen = 0;
         videoFile = SD.open(path.c_str(), FILE_WRITE);
         if (videoFile) {
           videoNumber++;
@@ -1396,7 +1405,22 @@ static void taskCapture(void *pvParameters) {
       }
       Serial.println("Recording stopped.");
 
-      vTaskDelay(pdMS_TO_TICKS(1000));  // keep notification visible
+      // Gallery thumbnail from the saved copy of frame 12, while the banner is up
+      const uint32_t bannerShown = millis();
+      size_t thumbLen = recThumbLen.exchange(0);
+      if (!wasSdStop && thumbLen > 0) {
+        uint32_t fileSize = 0;
+        if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+          File vf = SD.open(recVideoPath, FILE_READ);
+          if (vf) { fileSize = vf.size(); vf.close(); }
+          xSemaphoreGive(spiMutex);
+        }
+        if (fileSize > 0) thumbSaveFromJpeg(recVideoPath, recThumbJpg, thumbLen, fileSize, true);
+      }
+
+      // keep the notification visible ~1 s in total
+      uint32_t shown = millis() - bannerShown;
+      if (shown < 1000) vTaskDelay(pdMS_TO_TICKS(1000 - shown));
 
       initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
       appState = STATE_IDLE;  // resume display after notification shown
@@ -1715,6 +1739,11 @@ static void taskRecorder(void *pvParameters) {
 
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         if (videoFile) {
+          // Frame 12 is the gallery thumbnail frame: keep a copy for when we stop
+          if (avi_total_frames == 12 && recThumbJpg && rf.len <= REC_BUF_SIZE) {
+            memcpy(recThumbJpg, recPool[rf.idx], rf.len);
+            recThumbLen = rf.len;
+          }
           bool ok = writeAVIFrameFromBuf(videoFile, recPool[rf.idx], rf.len);
           if (ok && audio_bytes_read > 0) {
             writeAVIAudioChunk(videoFile, (uint8_t*)audioRecBuf, audio_bytes_read);

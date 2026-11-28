@@ -498,6 +498,39 @@ void startWiFiMode() {
       return;
     }
 
+    // Fast path: the gallery thumbnail saved in /.thumbs, encoded as a small JPEG
+    // (~3-4 KB instead of a 30-60 KB photo; the page shows them at 80x45).
+    {
+      const size_t pixBytes = (size_t)THUMB_W * THUMB_H * 2;
+      uint16_t *pix = (uint16_t*)ps_malloc(pixBytes);
+      uint8_t *jpg = nullptr;
+      size_t jpgLen = 0;
+      bool ok = pix && thumbReadFile(filename.c_str(), pix);
+      if (ok) {
+        // Sprite pixels are byte-swapped RGB565 (big-endian), as the camera's
+        // RGB565, which is what fmt2jpg expects.
+        ok = fmt2jpg((uint8_t*)pix, pixBytes, THUMB_W, THUMB_H, PIXFORMAT_RGB565, 85, &jpg, &jpgLen);
+      }
+      free(pix);
+      if (ok && jpg && jpgLen > 0) {
+        auto bufPtr = std::shared_ptr<uint8_t>(jpg, free);
+        AsyncWebServerResponse *response = request->beginResponse(
+          "image/jpeg", jpgLen,
+          [bufPtr, jpgLen](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+            if (index >= jpgLen) return 0;
+            size_t n = jpgLen - index;
+            if (n > maxLen) n = maxLen;
+            memcpy(buffer, bufPtr.get() + index, n);
+            return n;
+          }
+        );
+        response->addHeader("Cache-Control", "max-age=300");
+        request->send(response);
+        return;
+      }
+      if (jpg) free(jpg);
+    }
+
     if (isAvi) {
       // AVI video thumbnail: extract a single JPEG frame into PSRAM, send it.
       // We use a temporary ps_malloc buffer because the async callback would need

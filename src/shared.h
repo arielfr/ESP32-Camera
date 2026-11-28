@@ -469,9 +469,11 @@ void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
 // Gallery thumbnails (gallery.cpp), saved on the SD card in /.thumbs.
 void thumbInit();                                  // once at boot (allocateBuffers)
 void thumbRemoveFile(const char *path);            // after deleting a file (takes spiMutex)
-// Build and save the thumbnail of a just-saved photo. srcSize = saved file size.
-// Takes spiMutex: call without holding it.
-void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize);
+// Saved thumbnail of `path` (THUMB_W x THUMB_H RGB565) if present and current. Takes spiMutex.
+bool thumbReadFile(const char *path, uint16_t *out);
+// Build and save the thumbnail of a just-saved photo (or of a video, from its
+// frame 12). srcSize = saved file size. Takes spiMutex: call without holding it.
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize, bool isVideo = false);
 void runSlideshow();
 
 // ================= FUNCTION PROTOTYPES — settings.cpp =================

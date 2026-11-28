@@ -90,7 +90,8 @@ int gridPage = 0;
 // the whole stream), so each grid thumbnail (THUMB_W x THUMB_H RGB565, ~12.7 KB)
 // is decoded once and saved to /.thumbs/<name>.t; after that it is read back in
 // ~25 ms (a page of 12 in ~0.45 s). Photos get theirs right when they are taken
-// (thumbSaveFromJpeg, while the "PIC SAVED" banner is up); videos on first view.
+// (thumbSaveFromJpeg, while the "PIC SAVED" banner is up) and videos when the
+// recording stops (from a copy of frame 12); otherwise on first view.
 // The header stores the source file size: a mismatch (file replaced, or a name
 // reused after deleting from a PC) means the thumbnail is stale and it is
 // rebuilt. Deleting a file on the device or via the portal removes its
@@ -161,13 +162,38 @@ static void thumbWriteFile(const char *path, uint32_t srcSize) {
   }
 }
 
+// Read the saved thumbnail of `path` into `out` (THUMB_W x THUMB_H RGB565, sprite
+// byte order) if it exists and still matches the file. Takes spiMutex.
+bool thumbReadFile(const char *path, uint16_t *out) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  bool ok = false;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    File f = SD.open(path, FILE_READ);
+    if (f) {
+      uint32_t srcSize = f.size();
+      f.close();
+      File tf = SD.open(tp, FILE_READ);
+      if (tf) {
+        ThumbFileHdr th;
+        ok = tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
+             th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
+             tf.read((uint8_t*)out, THUMB_BYTES) == THUMB_BYTES;
+        tf.close();
+      }
+    }
+    xSemaphoreGive(spiMutex);
+  }
+  return ok;
+}
+
 // Called right after a photo is saved (taskCapture): build its thumbnail now so
 // the gallery never has to decode it. srcSize = size of the saved file.
-void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize) {
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize, bool isVideo) {
   if (!thumbBuf || !jpg || len == 0) return;
   xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
   uint32_t t = millis();
-  if (thumbDecode(jpg, len, false)) thumbWriteFile(path, srcSize);
+  if (thumbDecode(jpg, len, isVideo)) thumbWriteFile(path, srcSize);
   if (DEBUG_PERF) Serial.printf("[PERF] thumbnail for %s built in %lu ms\n", path, (unsigned long)(millis() - t));
   xSemaphoreGive(thumbBufMutex);
 }
