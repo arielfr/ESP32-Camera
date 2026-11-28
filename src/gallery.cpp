@@ -85,93 +85,31 @@ void freeGalleryFiles() {
 // Grid page index (0-indexed). Reset on gallery entry.
 int gridPage = 0;
 
-// ================= THUMBNAIL CACHE =================
-// Grid thumbnails are decoded once into PSRAM (THUMB_W x THUMB_H RGB565, ~12.7 KB
-// each) and pushed from there afterwards: a cached page needs no SD reads and no
-// JPEG decodes. Allocated once at boot (AGENTS rule 5). Least-recently-used slot
-// is replaced when full. Keyed by file name; entries are dropped when a file is
-// deleted and all of them when the card is removed (names can be reused).
-// Lookup/insert run in taskDisplay; invalidation may come from taskInput or the
-// web server, so the name table is guarded by thumbMutex. Pixel data is only
-// written by taskDisplay.
-static uint16_t *thumbPix = nullptr;                      // SLOTS x W x H
-static char (*thumbName)[GALLERY_NAME_LEN] = nullptr;
-static uint32_t *thumbUse = nullptr;                      // LRU stamps
-static uint32_t thumbClock = 0;
-static SemaphoreHandle_t thumbMutex = nullptr;
-static LGFX_Sprite thumbSprite;                           // decodes into a slot
-
-void thumbCacheInit() {
-  const size_t px = (size_t)THUMB_W * THUMB_H;
-  thumbPix  = (uint16_t*)ps_malloc(THUMB_CACHE_SLOTS * px * sizeof(uint16_t));
-  thumbName = (char (*)[GALLERY_NAME_LEN])ps_malloc(THUMB_CACHE_SLOTS * GALLERY_NAME_LEN);
-  thumbUse  = (uint32_t*)ps_malloc(THUMB_CACHE_SLOTS * sizeof(uint32_t));
-  thumbMutex = xSemaphoreCreateMutex();
-  if (!thumbPix || !thumbName || !thumbUse) {
-    Serial.println("[ERR] Thumbnail cache alloc failed, thumbnails will not be cached.");
-    thumbPix = nullptr;
-    return;
-  }
-  thumbCacheClear();
-}
-
-void thumbCacheClear() {
-  if (!thumbPix) return;
-  xSemaphoreTake(thumbMutex, portMAX_DELAY);
-  for (int i = 0; i < THUMB_CACHE_SLOTS; i++) { thumbName[i][0] = '\0'; thumbUse[i] = 0; }
-  xSemaphoreGive(thumbMutex);
-}
-
-void thumbCacheInvalidate(const char *path) {
-  if (!thumbPix || !path) return;
-  xSemaphoreTake(thumbMutex, portMAX_DELAY);
-  for (int i = 0; i < THUMB_CACHE_SLOTS; i++) {
-    if (strcmp(thumbName[i], path) == 0) thumbName[i][0] = '\0';
-  }
-  xSemaphoreGive(thumbMutex);
-}
-
-static uint16_t *thumbSlotPixels(int slot) {
-  return thumbPix + (size_t)slot * THUMB_W * THUMB_H;
-}
-
-// Slot holding `path`, or -1. Marks it as recently used.
-static int thumbCacheFind(const char *path) {
-  if (!thumbPix) return -1;
-  int found = -1;
-  xSemaphoreTake(thumbMutex, portMAX_DELAY);
-  for (int i = 0; i < THUMB_CACHE_SLOTS; i++) {
-    if (thumbName[i][0] && strcmp(thumbName[i], path) == 0) { found = i; thumbUse[i] = ++thumbClock; break; }
-  }
-  xSemaphoreGive(thumbMutex);
-  return found;
-}
-
-// Claims a slot for `path` (empty one first, else least recently used).
-static int thumbCacheClaim(const char *path) {
-  if (!thumbPix) return -1;
-  int best = 0;
-  xSemaphoreTake(thumbMutex, portMAX_DELAY);
-  for (int i = 0; i < THUMB_CACHE_SLOTS; i++) {
-    if (!thumbName[i][0]) { best = i; break; }
-    if (thumbUse[i] < thumbUse[best]) best = i;
-  }
-  strncpy(thumbName[best], path, GALLERY_NAME_LEN - 1);
-  thumbName[best][GALLERY_NAME_LEN - 1] = '\0';
-  thumbUse[best] = ++thumbClock;
-  xSemaphoreGive(thumbMutex);
-  return best;
-}
-
-// ---- Persistent thumbnails on the SD card ----
+// ================= GALLERY THUMBNAILS =================
 // Decoding a 1280x720 photo even at 1/8 takes ~270-350 ms (tjpgd still parses
-// the whole stream), so decoded thumbnails are also saved to /.thumbs/<name>.t
-// and reused after a reboot (~12.7 KB each, read in ~15 ms). The header stores
-// the source file size: a mismatch (file replaced, name reused after deleting
-// from a PC) means the thumbnail is stale and it is rebuilt. Deleting a file on
-// the device or via the portal removes its thumbnail (thumbRemoveFile).
+// the whole stream), so each grid thumbnail (THUMB_W x THUMB_H RGB565, ~12.7 KB)
+// is decoded once and saved to /.thumbs/<name>.t; after that it is read back in
+// ~25 ms (a page of 12 in ~0.45 s). Photos get theirs right when they are taken
+// (thumbSaveFromJpeg, while the "PIC SAVED" banner is up); videos on first view.
+// The header stores the source file size: a mismatch (file replaced, or a name
+// reused after deleting from a PC) means the thumbnail is stale and it is
+// rebuilt. Deleting a file on the device or via the portal removes its
+// thumbnail (thumbRemoveFile).
+// One PSRAM buffer, allocated at boot (AGENTS rule 5), is shared by the gallery
+// (taskDisplay) and photo capture (taskCapture); thumbBufMutex guards it and is
+// always taken before spiMutex.
 #define THUMB_DIR "/.thumbs"
 struct ThumbFileHdr { char magic[4]; uint32_t srcSize; uint16_t w, h; };
+static const size_t THUMB_BYTES = (size_t)THUMB_W * THUMB_H * sizeof(uint16_t);
+static uint16_t *thumbBuf = nullptr;
+static SemaphoreHandle_t thumbBufMutex = nullptr;
+static LGFX_Sprite thumbSprite;                    // decodes into / pushes thumbBuf
+
+void thumbInit() {
+  thumbBuf = (uint16_t*)ps_malloc(THUMB_BYTES);
+  thumbBufMutex = xSemaphoreCreateMutex();
+  if (!thumbBuf) Serial.println("[ERR] Thumbnail buffer alloc failed.");
+}
 
 static void thumbFilePath(const char *path, char *out, size_t n) {
   snprintf(out, n, THUMB_DIR "%s.t", path);   // path starts with '/'
@@ -186,101 +124,113 @@ void thumbRemoveFile(const char *path) {
   }
 }
 
+// Decode a photo (1280x720) or video frame (480x320) JPEG into thumbBuf.
+// No SPI involved. Caller holds thumbBufMutex.
+static bool thumbDecode(const uint8_t *jpg, size_t len, bool isVideo) {
+  thumbSprite.setBuffer(thumbBuf, THUMB_W, THUMB_H, 16);
+  thumbSprite.fillScreen(thumbSprite.color565(30, 30, 30));
+  if (!isVideo) {
+    // 1280x720 photo scaled to the cell width (106x60)
+    return thumbSprite.drawJpg(jpg, len, 0, 0, THUMB_W, THUMB_H, 0, 0, (float)THUMB_W / 1280.0f);
+  }
+  // 480x320 frame scaled to the cell height (90x60), centred, with a play icon
+  const float sc = (float)THUMB_H / 320.0f;
+  int w = (int)(480 * sc);
+  bool ok = thumbSprite.drawJpg(jpg, len, (THUMB_W - w) / 2, 0, w, THUMB_H, 0, 0, sc);
+  int cx = THUMB_W / 2, cy = THUMB_H / 2;
+  thumbSprite.fillCircle(cx, cy, 12, TFT_BLACK);
+  thumbSprite.fillTriangle(cx - 5, cy - 7, cx - 5, cy + 7, cx + 8, cy, TFT_CYAN);
+  return ok;
+}
+
+// Save thumbBuf as the thumbnail of `path`. Caller holds thumbBufMutex, not spiMutex.
+static void thumbWriteFile(const char *path, uint32_t srcSize) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    static bool dirReady = false;
+    if (!dirReady) dirReady = SD.exists(THUMB_DIR) || SD.mkdir(THUMB_DIR);
+    File tf = SD.open(tp, FILE_WRITE);
+    if (tf) {
+      ThumbFileHdr th = { {'T', 'H', 'B', '1'}, srcSize, THUMB_W, THUMB_H };
+      tf.write((const uint8_t*)&th, sizeof(th));
+      tf.write((const uint8_t*)thumbBuf, THUMB_BYTES);
+      tf.close();
+    }
+    xSemaphoreGive(spiMutex);
+  }
+}
+
+// Called right after a photo is saved (taskCapture): build its thumbnail now so
+// the gallery never has to decode it. srcSize = size of the saved file.
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize) {
+  if (!thumbBuf || !jpg || len == 0) return;
+  xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
+  uint32_t t = millis();
+  if (thumbDecode(jpg, len, false)) thumbWriteFile(path, srcSize);
+  if (DEBUG_PERF) Serial.printf("[PERF] thumbnail for %s built in %lu ms\n", path, (unsigned long)(millis() - t));
+  xSemaphoreGive(thumbBufMutex);
+}
+
 // Helper: render one thumbnail cell (grid index 0..GRID_ITEMS_PER_PAGE-1).
-// Cached: pushed straight from PSRAM. Otherwise the file is read from SD (photo,
-// or frame 12 of an AVI), decoded into a cache slot and pushed. Placeholder on
-// failure (not cached, so it is retried next time).
+// Reads the saved thumbnail if it matches the file; otherwise reads the JPEG
+// (photo, or frame 12 of an AVI), decodes and saves it. Placeholder on failure.
 // Caller must NOT hold spiMutex — this function acquires it internally.
 static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
   UiRect c = gridCellRect(row * GRID_COLS + col);
-  if (fileIdx >= galleryFileCount) return;
+  if (fileIdx >= galleryFileCount || !thumbBuf) return;
   const char *path = galleryFiles[fileIdx];
 
-  int slot = thumbCacheFind(path);
-  if (slot < 0) {
-    uint8_t *buf = dispBuf[0];
-    size_t jpgLen = 0;
-    uint32_t srcSize = 0;
-    bool fromFile = false;
-    char tp[48];
-    thumbFilePath(path, tp, sizeof(tp));
-    const size_t pixBytes = (size_t)THUMB_W * THUMB_H * sizeof(uint16_t);
-    uint32_t tOpen = 0, tRead = 0, tDec = 0, t = micros();   // DEBUG_PERF timings
-    if (buf && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-      File f = SD.open(path, FILE_READ);
-      tOpen = micros() - t; t = micros();
-      if (f) {
-        srcSize = f.size();
-        // 1) Saved thumbnail that still matches the file?
-        File tf = SD.open(tp, FILE_READ);
-        if (tf) {
-          ThumbFileHdr th;
-          if (tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
-              th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
-              (slot = thumbCacheClaim(path)) >= 0) {
-            fromFile = (tf.read((uint8_t*)thumbSlotPixels(slot), pixBytes) == pixBytes);
-            if (!fromFile) { thumbCacheInvalidate(path); slot = -1; }
-          }
-          tf.close();
-        }
-        // 2) Otherwise read the JPEG (photo, or frame 12 of the video)
-        if (!fromFile) {
-          if (isVideo) {
-            jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
-          } else if (srcSize <= DISP_BUF_SIZE) {
-            jpgLen = f.read(buf, srcSize);
-          }
-        }
-        f.close();
+  xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
+  uint8_t *buf = dispBuf[0];
+  size_t jpgLen = 0;
+  uint32_t srcSize = 0;
+  bool have = false, fromFile = false;
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  uint32_t tOpen = 0, tRead = 0, tDec = 0, t = micros();   // DEBUG_PERF timings
+  if (buf && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    File f = SD.open(path, FILE_READ);
+    tOpen = micros() - t; t = micros();
+    if (f) {
+      srcSize = f.size();
+      // 1) Saved thumbnail that still matches the file?
+      File tf = SD.open(tp, FILE_READ);
+      if (tf) {
+        ThumbFileHdr th;
+        fromFile = tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
+                   th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
+                   tf.read((uint8_t*)thumbBuf, THUMB_BYTES) == THUMB_BYTES;
+        tf.close();
       }
-      tRead = micros() - t;
-      xSemaphoreGive(spiMutex);
-    }
-    t = micros();
-
-    if (jpgLen > 0 && (slot = thumbCacheClaim(path)) >= 0) {
-      // Decode into PSRAM (no SPI bus involved), plus the video play icon
-      thumbSprite.setBuffer(thumbSlotPixels(slot), THUMB_W, THUMB_H, 16);
-      thumbSprite.fillScreen(thumbSprite.color565(30, 30, 30));
-      bool ok;
-      if (isVideo) {
-        // 480x320 frame scaled to the cell height (90x60), centred in the 16:9 cell
-        const float sc = (float)THUMB_H / 320.0f;
-        int w = (int)(480 * sc);
-        ok = thumbSprite.drawJpg(buf, jpgLen, (THUMB_W - w) / 2, 0, w, THUMB_H, 0, 0, sc);
-        int cx = THUMB_W / 2, cy = THUMB_H / 2;
-        thumbSprite.fillCircle(cx, cy, 12, TFT_BLACK);
-        thumbSprite.fillTriangle(cx - 5, cy - 7, cx - 5, cy + 7, cx + 8, cy, TFT_CYAN);
-      } else {
-        // 1280x720 photo scaled to the cell width (106x60)
-        ok = thumbSprite.drawJpg(buf, jpgLen, 0, 0, THUMB_W, THUMB_H, 0, 0, (float)THUMB_W / 1280.0f);
-      }
-      if (!ok) { thumbCacheInvalidate(path); slot = -1; }
-      // Save it for next time (also after a reboot)
-      if (slot >= 0 && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-        static bool dirReady = false;
-        if (!dirReady) dirReady = SD.exists(THUMB_DIR) || SD.mkdir(THUMB_DIR);
-        File tf = SD.open(tp, FILE_WRITE);
-        if (tf) {
-          ThumbFileHdr th = { {'T', 'H', 'B', '1'}, srcSize, THUMB_W, THUMB_H };
-          tf.write((const uint8_t*)&th, sizeof(th));
-          tf.write((const uint8_t*)thumbSlotPixels(slot), pixBytes);
-          tf.close();
+      // 2) Otherwise read the JPEG (photo, or frame 12 of the video)
+      if (!fromFile) {
+        if (isVideo) {
+          jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
+        } else if (srcSize <= DISP_BUF_SIZE) {
+          jpgLen = f.read(buf, srcSize);
         }
-        xSemaphoreGive(spiMutex);
       }
+      f.close();
     }
-    tDec = micros() - t;
-    if (DEBUG_PERF) {
-      Serial.printf("[PERF] thumb %s: open %.1f ms, %s %.1f ms (%u B), decode+save %.1f ms\n",
-                    path, tOpen / 1000.0f, fromFile ? "thumb file" : "read", tRead / 1000.0f,
-                    (unsigned)(fromFile ? pixBytes : jpgLen), tDec / 1000.0f);
-    }
+    tRead = micros() - t;
+    xSemaphoreGive(spiMutex);
+  }
+  t = micros();
+  have = fromFile;
+  if (!have && jpgLen > 0 && thumbDecode(buf, jpgLen, isVideo)) {
+    have = true;
+    thumbWriteFile(path, srcSize);   // next time it is read back instead
+  }
+  tDec = micros() - t;
+  if (DEBUG_PERF) {
+    Serial.printf("[PERF] thumb %s: open %.1f ms, %s %.1f ms, decode+save %.1f ms\n",
+                  path, tOpen / 1000.0f, fromFile ? "thumb file" : "read", tRead / 1000.0f, tDec / 1000.0f);
   }
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    if (slot >= 0) {
-      thumbSprite.setBuffer(thumbSlotPixels(slot), THUMB_W, THUMB_H, 16);
+    if (have) {
+      thumbSprite.setBuffer(thumbBuf, THUMB_W, THUMB_H, 16);
       thumbSprite.pushSprite(&tft, c.x, c.y);
     } else {
       // Placeholder: dark grey cell with a label
@@ -293,6 +243,7 @@ static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
     }
     xSemaphoreGive(spiMutex);
   }
+  xSemaphoreGive(thumbBufMutex);
 }
 
 // Helper: draw selection border (encoder cursor) around a grid cell.
@@ -336,16 +287,15 @@ static void drawGrid(bool isVideo) {
   }
 
   const uint32_t t0 = millis();
-  int cells = 0, hits = 0;
+  int cells = 0;
   for (int i = 0; i < GRID_ITEMS_PER_PAGE; i++) {
     int fileIdx = pageStart + i;
     if (fileIdx >= galleryFileCount) break;
-    if (thumbCacheFind(galleryFiles[fileIdx]) >= 0) hits++;
     renderThumbCell(i % GRID_COLS, i / GRID_COLS, fileIdx, isVideo);
     cells++;
   }
-  Serial.printf("[GAL] Grid page %d: %d thumbnails in %lu ms (%d from cache)\n",
-                gridPage + 1, cells, (unsigned long)(millis() - t0), hits);
+  Serial.printf("[GAL] Grid page %d: %d thumbnails in %lu ms\n",
+                gridPage + 1, cells, (unsigned long)(millis() - t0));
 
   // Draw cursor on current selection
   int localIdx = galleryIndex - pageStart;

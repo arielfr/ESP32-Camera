@@ -245,7 +245,7 @@ void allocateBuffers() {
   avi_chunk_order = (uint8_t*)ps_malloc(MAX_AVI_CHUNKS);
   if (!avi_chunk_order) Serial.println("[ERR] avi_chunk_order alloc failed!");
 
-  thumbCacheInit();
+  thumbInit();
 
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -480,8 +480,6 @@ static void taskSDMonitor(void *pvParameters) {
         }
       }
 
-      // Card removed (maybe swapped): cached thumbnails may belong to another card
-      if (globalSDState.isMounted && !currentMount) thumbCacheClear();
       globalSDState.isMounted = currentMount;
       globalSDState.isFull = currentFull;
       globalSDState.errorMsg = msg;
@@ -750,7 +748,6 @@ static void handleNavEvent(const InputEvent &ev) {
           }
           Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
           if (ok) {
-            thumbCacheInvalidate(galleryFiles[galleryIndex]);
             thumbRemoveFile(galleryFiles[galleryIndex]);
             free(galleryFiles[galleryIndex]);
             for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
@@ -1766,6 +1763,9 @@ static void savePhotoHighRes() {
 
   Serial.println("--- HD Mode Start ---");
 
+  char thumbPath[GALLERY_NAME_LEN] = "";   // saved photo, for its gallery thumbnail
+  uint32_t thumbFileSize = 0;
+  size_t thumbJpgLen = 0;
   const uint32_t tPhotoStart = millis();   // for the timing log below
   initCamera(PHOTO_MODE, PHOTO_RESOLUTION, camSettings.jpeg_quality);  // Settings > Photo Quality
 
@@ -1828,6 +1828,14 @@ static void savePhotoHighRes() {
             pictureNumber++;
             { Preferences p; p.begin("cnt", false); p.putInt("pic", pictureNumber); p.end(); }
             saved = true;
+            // Keep a copy of the JPEG to build the gallery thumbnail after the
+            // camera is back in viewfinder mode (dispBuf[0] is idle in STATE_PHOTO)
+            if (fb->len <= DISP_BUF_SIZE && dispBuf[0]) {
+              memcpy(dispBuf[0], fb->buf, fb->len);
+              thumbJpgLen = fb->len;
+              thumbFileSize = fb->len + exifLen;
+              strncpy(thumbPath, path.c_str(), sizeof(thumbPath) - 1);
+            }
           } else {
             Serial.printf("[ERR] Photo write incomplete (EXIF inject)\n");
             writeErr = true;
@@ -1883,6 +1891,8 @@ static void savePhotoHighRes() {
   // after it, so the viewfinder came back ~0.5 s later than needed.
   const uint32_t bannerShown = millis();
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+  // Gallery thumbnail, also while the banner is up (~0.3 s decode + save)
+  if (thumbJpgLen > 0) thumbSaveFromJpeg(thumbPath, dispBuf[0], thumbJpgLen, thumbFileSize);
   const uint32_t PHOTO_BANNER_MS = 800;
   uint32_t elapsed = millis() - bannerShown;
   if (elapsed < PHOTO_BANNER_MS) vTaskDelay(pdMS_TO_TICKS(PHOTO_BANNER_MS - elapsed));
@@ -2089,6 +2099,8 @@ static void runTimelapse() {
       camera_fb_t *fb = esp_camera_fb_get();
       if (fb) {
         bool saved = false;
+        char tlThumbPath[GALLERY_NAME_LEN] = "";
+        uint32_t tlThumbSize = 0;
         if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
           if (globalSDState.isMounted) {
             String path = "/hd_pic_" + String(pictureNumber) + ".jpg";
@@ -2115,6 +2127,8 @@ static void runTimelapse() {
                 captureCount++;
                 saved = true;
                 Serial.printf("[TL] Saved: %s (%u bytes)\n", path.c_str(), fb->len);
+                strncpy(tlThumbPath, path.c_str(), sizeof(tlThumbPath) - 1);
+                tlThumbSize = fb->len + exifLen;
               } else {
                 Serial.printf("[TL] Write incomplete (EXIF inject)\n");
               }
@@ -2122,6 +2136,8 @@ static void runTimelapse() {
           }
           xSemaphoreGive(spiMutex);
         }
+        // Gallery thumbnail straight from the frame (~0.3 s; the interval is >= 5 s)
+        if (saved) thumbSaveFromJpeg(tlThumbPath, fb->buf, fb->len, tlThumbSize);
         esp_camera_fb_return(fb);
 
         // Remember the save result; it is shown with the next status refresh

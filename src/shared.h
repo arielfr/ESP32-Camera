@@ -467,13 +467,12 @@ void drawGridCursor(int col, int row, uint16_t color);
 void clearGridCursor(int col, int row);
 void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
 
-// Thumbnail cache (gallery.cpp): decoded RGB565 grid thumbnails in PSRAM, keyed by
-// file name, so revisiting a page needs no SD read or JPEG decode.
-#define THUMB_CACHE_SLOTS 120                     // 10 grid pages, ~1.5 MB PSRAM
-void thumbCacheInit();                             // once at boot (allocateBuffers)
-void thumbCacheInvalidate(const char *path);       // after deleting a file
-void thumbRemoveFile(const char *path);            // delete its saved /.thumbs file (takes spiMutex)
-void thumbCacheClear();                            // SD card removed / swapped
+// Gallery thumbnails (gallery.cpp), saved on the SD card in /.thumbs.
+void thumbInit();                                  // once at boot (allocateBuffers)
+void thumbRemoveFile(const char *path);            // after deleting a file (takes spiMutex)
+// Build and save the thumbnail of a just-saved photo. srcSize = saved file size.
+// Takes spiMutex: call without holding it.
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize);
 void runSlideshow();
 
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
