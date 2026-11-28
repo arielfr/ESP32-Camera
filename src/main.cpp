@@ -249,7 +249,9 @@ static bool isCameraState(AppState s) {
 
 bool isFullScreenState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING ||
-         s == STATE_MENU_MAIN;
+         s == STATE_MENU_MAIN ||
+         s == STATE_GALLERY_TYPE || s == STATE_GALLERY_PHOTOS || s == STATE_GALLERY_VIDEOS ||
+         s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW || s == STATE_DELETE_CONFIRM;
 }
 
 void applyLayoutForState(AppState s) {
@@ -580,15 +582,7 @@ static void handleNavEvent(const InputEvent &ev) {
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CLICK) {
-        if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-          tft.fillRect(0, 200, 320, 20, TFT_BLACK);
-          tft.setTextDatum(middle_center);
-          tft.setTextSize(1);
-          tft.setTextColor(TFT_YELLOW);
-          tft.drawString("Scanning SD card...", tft.width() / 2, 210);
-          tft.setTextDatum(top_left);
-          xSemaphoreGive(spiMutex);
-        }
+        drawGalleryStatus("Scanning SD card...", TFT_YELLOW);
         scanGalleryFiles(galleryTypeSelection == 1);
         if (galleryFileCount > 0) {
           galleryIndex = 0;
@@ -596,15 +590,7 @@ static void handleNavEvent(const InputEvent &ev) {
           galleryNeedsRedraw = true;
           appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTOS : STATE_GALLERY_VIDEOS;
         } else {
-          if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-            tft.fillRect(0, 200, 320, 20, TFT_BLACK);
-            tft.setTextDatum(middle_center);
-            tft.setTextSize(1);
-            tft.setTextColor(TFT_RED);
-            tft.drawString("No files found", tft.width() / 2, 210);
-            tft.setTextDatum(top_left);
-            xSemaphoreGive(spiMutex);
-          }
+          drawGalleryStatus("No files found", TFT_RED);
         }
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_LONG) {
@@ -748,12 +734,7 @@ static void handleNavEvent(const InputEvent &ev) {
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CLICK) {
-        if (galleryTypeSelection == 1 && deleteSelection == 0) {
-          // Videos: "Play" selected
-          appState = STATE_VIDEO_PLAYING;
-          galleryNeedsRedraw = true;
-          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-        } else if (deleteSelection == 1 && galleryFileCount > 0) {
+        if (deleteSelection == 1 && galleryFileCount > 0) {
           // Delete the file (photos or videos)
           bool ok = false;
           if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -780,8 +761,8 @@ static void handleNavEvent(const InputEvent &ev) {
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
         } else {
-          // Photos: "Cancel" selected (deleteSelection == 0)
-          appState = STATE_GALLERY_PHOTO_VIEW;
+          // "Cancel" selected (deleteSelection == 0): back to the detail view
+          appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTO_VIEW : STATE_GALLERY_VIDEO_VIEW;
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
         }

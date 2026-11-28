@@ -283,8 +283,8 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
 
     case STATE_GALLERY_TYPE:
       if (back) { emit(INPUT_ENC_LONG); break; }
-      if (inRect(60, 75, 200, 40))  { galleryTypeSelection = 0; emit(INPUT_ENC_CLICK); }
-      if (inRect(60, 135, 200, 40)) { galleryTypeSelection = 1; emit(INPUT_ENC_CLICK); }
+      if (tap && GAL_TYPE_PHOTOS.contains(x, y)) { galleryTypeSelection = 0; emit(INPUT_ENC_CLICK); }
+      if (tap && GAL_TYPE_VIDEOS.contains(x, y)) { galleryTypeSelection = 1; emit(INPUT_ENC_CLICK); }
       break;
 
     case STATE_GALLERY_PHOTOS:
@@ -293,42 +293,52 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
       if (swipe == SWIPE_LEFT)  { gridGoToPage(gridPage + 1); break; }
       if (swipe == SWIPE_RIGHT) { gridGoToPage(gridPage - 1); break; }
       if (!tap) break;
-      if (y >= 192) {
-        // Footer page arrows (drawGridTouchControls)
-        if (x < 80)        gridGoToPage(gridPage - 1);
-        else if (x >= 240) gridGoToPage(gridPage + 1);
-        break;
-      }
-      // Thumbnail cells: x = 10 + col*74, y = 22 + row*56 (renderThumbCell)
-      if (x >= 10 && y >= 22) {
-        int col = (x - 10) / (THUMB_W + 4), row = (y - 22) / (THUMB_H + 4);
-        if (col < GRID_COLS && row < GRID_ROWS) {
-          int idx = gridPage * GRID_ITEMS_PER_PAGE + row * GRID_COLS + col;
+      if (GRID_PREV_BTN.contains(x, y)) { gridGoToPage(gridPage - 1); break; }
+      if (GRID_NEXT_BTN.contains(x, y)) { gridGoToPage(gridPage + 1); break; }
+      // Thumbnails (gridCellRect); the gaps between cells count for the nearest one
+      for (int i = 0; i < GRID_ITEMS_PER_PAGE; i++) {
+        UiRect c = gridCellRect(i);
+        UiRect hit = { (int16_t)(c.x - GRID_GAP / 2), (int16_t)(c.y - GRID_GAP / 2),
+                       (int16_t)(c.w + GRID_GAP), (int16_t)(c.h + GRID_GAP) };
+        if (hit.contains(x, y)) {
+          int idx = gridPage * GRID_ITEMS_PER_PAGE + i;
           if (idx < galleryFileCount) {
             galleryIndex = idx;
             emit(INPUT_ENC_CLICK);
           }
+          break;
         }
       }
       break;
 
     case STATE_GALLERY_PHOTO_VIEW:
-    case STATE_GALLERY_VIDEO_VIEW:
-      // Full-screen media: left third = previous, right third = next,
-      // middle = the encoder click (delete dialog / play). Back = top-left or hold.
+    case STATE_GALLERY_VIDEO_VIEW: {
+      // Side zones = previous / next; header button = delete; video: centre = play.
       if (back) { emit(INPUT_ENC_LONG); break; }
       if (swipe == SWIPE_LEFT)  { emit(INPUT_ENC_CW);  break; }
       if (swipe == SWIPE_RIGHT) { emit(INPUT_ENC_CCW); break; }
       if (!tap) break;
-      if (x < UI_W / 3)          emit(INPUT_ENC_CCW);
-      else if (x >= 2 * UI_W / 3) emit(INPUT_ENC_CW);
-      else                        emit(INPUT_ENC_CLICK);
+      const bool video = (appState == STATE_GALLERY_VIDEO_VIEW);
+      if (UI_ACTION_HIT.contains(x, y)) {
+        if (!video) {
+          emit(INPUT_ENC_CLICK);        // photo: the encoder click opens the delete dialog
+        } else {
+          deleteSelection = 0;          // video: the encoder click plays, so open it directly
+          appState = STATE_DELETE_CONFIRM;
+          notifyRedraw();
+        }
+        break;
+      }
+      if (MEDIA_PREV_HIT.contains(x, y))      emit(INPUT_ENC_CCW);
+      else if (MEDIA_NEXT_HIT.contains(x, y)) emit(INPUT_ENC_CW);
+      else if (video && y >= UI_HEADER_H)     emit(INPUT_ENC_CLICK);  // play
       break;
+    }
 
     case STATE_DELETE_CONFIRM:
       if (back) { emit(INPUT_ENC_LONG); break; }
-      if (inRect(60, 90, 200, 40))  { deleteSelection = 0; emit(INPUT_ENC_CLICK); }
-      if (inRect(60, 150, 200, 40)) { deleteSelection = 1; emit(INPUT_ENC_CLICK); }
+      if (tap && DEL_CANCEL_BTN.contains(x, y)) { deleteSelection = 0; emit(INPUT_ENC_CLICK); }
+      if (tap && DEL_DELETE_BTN.contains(x, y)) { deleteSelection = 1; emit(INPUT_ENC_CLICK); }
       break;
 
     case STATE_SETTINGS: {

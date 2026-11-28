@@ -58,3 +58,43 @@ void uiDrawTile(const UiRect &r, const char *label, const char *label2,
   }
   uiResetFont();
 }
+
+void uiDrawHeaderAction(const char *label, uint16_t color) {
+  const UiRect &b = UI_ACTION_BTN;
+  tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, color);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(label, b.x + b.w / 2, b.y + b.h / 2);
+  uiResetFont();
+}
+
+void uiDrawPageButton(const UiRect &r, bool next, bool enabled) {
+  uint16_t fg = enabled ? TFT_WHITE : 0x4208;
+  tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? 0x2104 : TFT_BLACK);
+  tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? 0x7BEF : 0x2104);
+  int cy = r.y + r.h / 2;
+  int ax = next ? r.x + r.w - 26 : r.x + 26;   // arrow on the outer side
+  if (next) tft.fillTriangle(ax + 10, cy, ax - 6, cy - 12, ax - 6, cy + 12, fg);
+  else      tft.fillTriangle(ax - 10, cy, ax + 6, cy - 12, ax + 6, cy + 12, fg);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(fg);
+  tft.drawString(next ? "Next" : "Prev", r.x + r.w / 2 + (next ? -10 : 10), cy);
+  uiResetFont();
+}
+
+void uiDrawSideArrow(int cx, int cy, bool right) {
+  tft.fillCircle(cx, cy, 22, TFT_BLACK);
+  tft.drawCircle(cx, cy, 22, 0x7BEF);
+  if (right) tft.fillTriangle(cx + 10, cy, cx - 6, cy - 12, cx - 6, cy + 12, TFT_WHITE);
+  else       tft.fillTriangle(cx - 10, cy, cx + 6, cy - 12, cx + 6, cy + 12, TFT_WHITE);
+}
+
+void uiDrawInfoLine(const char *text, int cy) {
+  tft.setFont(&fonts::FreeSans9pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(0x9CF3);
+  tft.drawString(text, SCREEN_W / 2, cy);
+  uiResetFont();
+}

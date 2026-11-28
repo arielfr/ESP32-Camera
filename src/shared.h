@@ -127,8 +127,8 @@
 #define GRID_COLS           4
 #define GRID_ROWS           3
 #define GRID_ITEMS_PER_PAGE (GRID_COLS * GRID_ROWS)   // 12
-#define THUMB_W            70
-#define THUMB_H            52
+#define THUMB_W            106  // 16:9 like the HD photos (see gridCellRect)
+#define THUMB_H            60
 
 // ================= VIEWFINDER LAYOUT =================
 // Camera screens use the whole panel: the 320x240 preview on the left, vertically
@@ -167,6 +167,33 @@ inline UiRect menuTileRect(int i) {
            (int16_t)(MENU_TILE_Y0 + (i / 3) * (MENU_TILE_H + MENU_TILE_GAP)),
            MENU_TILE_W, MENU_TILE_H };
 }
+
+// Header action button (top-right, e.g. "Delete" in the gallery detail views)
+static constexpr UiRect UI_ACTION_BTN = { 372, 4, 102, 48 };
+static constexpr UiRect UI_ACTION_HIT = { 360, 0, 120, 60 };
+
+// Gallery type selector
+static constexpr UiRect GAL_TYPE_PHOTOS = { 16, 72, 216, 232 };
+static constexpr UiRect GAL_TYPE_VIDEOS = { 248, 72, 216, 232 };
+
+// Gallery grid: GRID_COLS x GRID_ROWS thumbnails + page buttons in the footer
+static constexpr int GRID_X0 = 16, GRID_Y0 = UI_HEADER_H + 6, GRID_GAP = 8;
+inline UiRect gridCellRect(int i) {
+  return { (int16_t)(GRID_X0 + (i % GRID_COLS) * (THUMB_W + GRID_GAP)),
+           (int16_t)(GRID_Y0 + (i / GRID_COLS) * (THUMB_H + GRID_GAP)),
+           THUMB_W, THUMB_H };
+}
+static constexpr UiRect GRID_PREV_BTN = { 16, 262, 150, 54 };
+static constexpr UiRect GRID_NEXT_BTN = { 314, 262, 150, 54 };
+
+// Photo / video detail view: media below the header; side zones = previous / next
+static constexpr UiRect MEDIA_PREV_HIT = { 0, UI_HEADER_H, 140, SCREEN_H - UI_HEADER_H };
+static constexpr UiRect MEDIA_NEXT_HIT = { 340, UI_HEADER_H, 140, SCREEN_H - UI_HEADER_H };
+static constexpr int    MEDIA_CY = 180;   // vertical centre of the media (play button, arrows)
+
+// Delete confirmation
+static constexpr UiRect DEL_CANCEL_BTN = { 24, 150, 204, 130 };
+static constexpr UiRect DEL_DELETE_BTN = { 252, 150, 204, 130 };
 
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
@@ -347,6 +374,10 @@ inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }
 void uiResetFont();
 void uiDrawHeader(const char *title, uint16_t color, bool backButton);
 void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
+void uiDrawHeaderAction(const char *label, uint16_t color);  // UI_ACTION_BTN
+void uiDrawPageButton(const UiRect &r, bool next, bool enabled);
+void uiDrawSideArrow(int cx, int cy, bool right);           // prev/next hint over media
+void uiDrawInfoLine(const char *text, int cy);              // small grey centred text
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every
@@ -370,6 +401,7 @@ void drawDeleteConfirm();
 void playVideoOnTFT();
 void drawGridCursor(int col, int row, uint16_t color);
 void clearGridCursor(int col, int row);
+void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
 void runSlideshow();
 
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
