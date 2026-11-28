@@ -13,9 +13,10 @@
 - [x] Extensión pioarduino IDE instalada en la Mac.
 - [x] Haber compilado al menos una vez en la Mac sin errores.
 - [ ] Cablear el ILI9488 según la tabla del README:
-  - VCC→3.3 V, GND→GND, CS→GPIO 1, RESET→GPIO 3, DC/RS→GPIO 2, SDI(MOSI)→GPIO 9, SCK→GPIO 7, LED→3.3 V.
+  - VCC→3.3 V, GND→GND, CS→GPIO 1, RESET→3.3 V, DC/RS→GPIO 2, SDI(MOSI)→GPIO 9, SCK→GPIO 7, LED→3.3 V.
 - [ ] ⚠️ **SDO(MISO) del módulo SIN CONECTAR.** El ILI9488 no libera esa línea y bloquearía la SD.
-- [ ] T_* (touch) y SD_* del módulo sin conectar por ahora.
+- [ ] ⚠️ **Cambio de cableado (touch):** RESET de la pantalla → **3.3 V** (ya no a GPIO 3). T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar.
+- [ ] SD_* del módulo sin conectar.
 - [ ] Puente **J1** (al lado de U1): si la pantalla no prende o titila con 3.3 V, revisar si hay que soldarlo para saltear el regulador. No está confirmado.
 
 **Al flashear**
@@ -23,11 +24,12 @@
 - [ ] Abrir el monitor serie a 115200. Al arrancar debe aparecer `[TFT] Display: ILI9488 3.5in (480x320 panel, UI 320x240)`.
 
 **Qué verificar**
-- [ ] La interfaz se ve centrada, con el borde negro limpio (sin basura en los bordes).
-- [ ] Colores: si salen en negativo → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (`src/display_config.h`).
-- [ ] FPS del viewfinder (overlay en pantalla): anotar el valor. Se espera menos que con el ST7789.
+- [x] La interfaz se ve centrada, con el borde negro limpio (sin basura en los bordes). (2026-11-28)
+- [x] Colores OK (2026-11-28). Pendiente opcional: bajar un poco el contraste. Si salen en negativo → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (`src/display_config.h`).
+- [x] FPS del viewfinder: **11,1 estable** con SD (2026-11-28). Sin SD oscila 5–10 porque el monitor de SD reintenta montar cada ~3 s y retiene el bus SPI ~600 ms. El negro tiene light bleeding: es del panel TN, no del firmware.
 - [ ] La SD se detecta (punto verde) con la pantalla conectada.
 - [ ] Sacar una foto, grabar un video corto, abrir la galería y reproducir el video.
+- [ ] Touch: Settings → Touch Calib, después probar cada pantalla con el dedo (ver punto 8).
 - [ ] Entrar a WiFi Transfer: la red `ESP32-Camera` aparece **abierta**, el QR conecta sin password y se puede descargar un archivo desde el navegador.
 - [ ] Portal → "WiFi settings": poner un password, reconectar con el password nuevo y verificar que la pantalla y el QR muestran los datos nuevos. Después, Settings → **Reset WiFi** → la red vuelve a `ESP32-Camera` abierta.
 - [ ] Hora: abrir el portal (el monitor serie muestra `[WIFI] Clock set from browser: …`), salir, sacar una foto y verificar con `exiftool` que `DateTimeOriginal` es la hora actual y que no hay `Artist`. Verificar que la fecha de modificación del archivo también es la actual.
@@ -53,6 +55,7 @@ Formas de probar:
   - Detalle del entorno: el registro de PlatformIO está bloqueado ahí, así que plataforma, herramientas y librerías se bajan desde GitHub. `tool-scons` se armó a mano desde PyPI.
 - [x] Extensión **pioarduino IDE** instalada en VS Code en la Mac (2026-11-27). Se eligió porque la plataforma fijada en `platformio.ini` es la de pioarduino: misma gente, combinación probada. `.vscode/extensions.json` ahora recomienda solo pioarduino y marca `platformio.platformio-ide` como no deseada (las dos juntas chocan).
 - [x] Primera compilación en la Mac (`ili9488`): OK (2026-11-27).
+- [x] Primer arranque en la placa (2026-11-28), solo XIAO + cámara, sin pantalla ni SD: flashea, arranca con Arduino 4.0/IDF 6.1, la cámara inicializa, se arma el EXIF (164 bytes), PSRAM libre ~7,2 MB, sin reinicios en 20 s. Los `nvs_open failed: NOT_FOUND` del primer boot son normales (namespaces todavía vacíos).
 - [ ] Probar en la placa con la pantalla original o la nueva (ver punto 1).
 - [ ] (Más adelante) Sumar tests `native` para la lógica pura y, opcionalmente, un GitHub Action que compile.
 
@@ -169,30 +172,25 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 - [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. Falta actualizarlo con la pantalla nueva y el touch.
 - [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
 
-## 8. Interfaz touch, con el rotary encoder opcional (al final)
-**Hardware:** el touch de este tipo de módulos es **resistivo, con controlador XPT2046 por SPI**. Usa el mismo bus, más `T_CS` y, opcionalmente, `T_IRQ`. LovyanGFX lo soporta (`Touch_XPT2046`).
+## 8. Interfaz touch + rotary encoder — ✅ implementado (2026-11-28), sin probar en hardware
+**Decisiones:**
+- [x] Encoder y touch **a la vez**. Para tener `T_CS` se liberó **GPIO 3**: el RESET del ILI9488 va a 3.3 V y la pantalla se resetea por software (SWRESET + init de nuevo en `initDisplay()`). `T_IRQ` no se conecta: el touch se lee por polling cada 20 ms.
+- [x] Se hizo sobre la UI actual de 320×240 (antes del rediseño B). Cuando se rediseñe, hay que mover las zonas de `translateTouch()` junto con cada layout.
+- Solo en el entorno `ili9488` (`HAS_TOUCH`); `st7789` sigue igual (RESET en GPIO 3, sin touch).
 
-**Problema de pines:** la XIAO tiene 11 pines usables y **hoy están los 11 ocupados** (1–9, 43, 44). `T_CS` necesita uno libre:
-- Si no hay encoder, se liberan 6, 43 y 44 → alcanza para `T_CS` y `T_IRQ`.
-- Si se quieren encoder y touch a la vez, hay que liberar otro pin (por ejemplo, el del LED, GPIO 4) o usar un expansor.
-- [ ] Decidir: ¿encoder y touch excluyentes, elegidos al compilar, o los dos a la vez?
+**Diseño (`src/touch_input.cpp`):**
+- [x] Capa única: `taskTouch` convierte el touch en gestos y los pone en `inputEventQueue`. `taskInput` traduce cada tap/swipe a los eventos del encoder de esa pantalla (`translateTouch()`) y los procesa con la misma máquina de estados (`handleNavEvent()`, extraída de `taskInput` sin cambios de lógica).
+- [x] Mantener presionado (>600 ms) = long press del encoder = "atrás" universal. Botón **<** arriba a la izquierda en los menús.
+- [x] Tocar el viewfinder = shutter físico (tap = foto, 1 s = grabar; durante la grabación o el self-timer, tocar en cualquier lado = parar/cancelar). La barra de abajo tiene **MENU**.
+- [x] Calibración de 4 puntos con ajuste afín por mínimos cuadrados (resuelve ejes invertidos/cambiados), en NVS (`touch`/`cal`). Settings → **Touch Calib** (fila 16).
+- [x] Shutter físico sin cambios.
+- Pantallas: menú (tocar celda), selector de galería, grilla (miniatura, `<<`/`>>` o swipe para paginar), detalle de foto/video (tercios: anterior / acción / siguiente), confirmación de borrado, settings (tocar fila; al editar: tercio izquierdo −, derecho +, centro OK; swipe para scroll), WiFi (tocar la franja "Press to exit"), reproducción/slideshow/timelapse (tap = pausa, mantener = salir).
 
-**Diseño:**
-- [ ] Una capa de input que unifique encoder, touch y shutter. Las pantallas reaccionan a acciones (ir atrás, seleccionar, siguiente…), no al dispositivo concreto.
-- [ ] Calibración del touch resistivo, guardada en NVS.
-- [ ] El botón de shutter físico se mantiene.
-- [ ] Revisar pantalla por pantalla qué botones en pantalla hacen falta:
-  - [ ] Viewfinder (idle): botón de menú; ¿botón de disparo en pantalla?
-  - [ ] Menú principal: tocar el ítem.
-  - [ ] Selector de galería (fotos / videos).
-  - [ ] Grilla de galería: tocar la miniatura, flechas o deslizar para cambiar de página, botón atrás.
-  - [ ] Detalle de foto: anterior y siguiente, borrar, atrás.
-  - [ ] Detalle y reproducción de video: play/pausa, stop, atrás.
-  - [ ] Confirmación de borrado (Cancelar / Borrar).
-  - [ ] Settings: lista con scroll, botones − / + al editar, guardar y cancelar, atrás.
-  - [ ] Confirmación de "Reset Counter".
-  - [ ] Timelapse: pausa y stop.
-  - [ ] Slideshow: pausa y salir.
-  - [ ] Cuenta regresiva del self-timer: cancelar.
-  - [ ] Pantalla WiFi / QR: botón salir.
-  - [ ] Grabación de video: ¿botón stop en pantalla?
+**A verificar en la placa:**
+- [ ] Cablear: T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar, **RESET de la pantalla→3.3 V**.
+- [x] La pantalla inicializa bien sin pin de reset, también tras flashear sin cortar la alimentación. (2026-11-28)
+- [x] El monitor serie muestra `[TOUCH] XPT2046 polling started`. Sin calibrar, `[TOUCH] No calibration stored…`. (2026-11-28)
+- [x] Calibración OK (2026-11-28). El mapeo por defecto venía con los dos ejes invertidos; se corrigió con lecturas reales (raw ~900–3400). Se agregó el atajo **mantener MENU 3 s** en el viewfinder, porque llegar a la fila con el touch sin calibrar era difícil. Log de debug: `PLATFORMIO_BUILD_FLAGS=-DDEBUG_TOUCH=1`.
+- [ ] Recorrer cada pantalla con touch y con encoder. La SD sigue funcionando con el touch en el bus (TFT + SD + touch).
+- [ ] FPS del viewfinder con el polling del touch activo (debería bajar muy poco).
+- [ ] Ajustar si hace falta: umbrales en `touch_input.cpp` (`TOUCH_LONG_MS`, `TOUCH_SWIPE_MIN`, `TOUCH_MOVE_TOL`).

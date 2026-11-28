@@ -35,19 +35,20 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
 | `qr_render.cpp` | Pantalla de emparejamiento WiFi (credenciales en texto + QR `WIFI:`). |
+| `touch_input.cpp` | Touch XPT2046 (solo `ili9488`, `HAS_TOUCH`): tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
 
 Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.
 
 ## Arquitectura
 - **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input y monitor de SD en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
 - **Estado global:** `appState` (`enum AppState`). Todas las tareas actúan según el estado; el que lo cambia es el input.
-- **Input:** las ISRs y el polling generan `InputEvent` en `inputEventQueue`; `taskInput` los consume.
+- **Input:** las ISRs, el polling del shutter y `taskTouch` generan `InputEvent` en `inputEventQueue`; `taskInput` los consume. La lógica de cada pantalla está en `handleNavEvent()` y solo entiende eventos del encoder: el touch se traduce con `translateTouch()` (que replica la geometría de cada layout; si cambiás un layout, actualizá sus zonas). Tocar el viewfinder actúa como el shutter físico (`touchShutterDown`).
 - **Video:** `taskCapture` → pool en PSRAM → `recFrameQueue` → `taskRecorder` escribe el AVI en la SD junto con el audio I2S. `recPoolFree` aplica backpressure.
 - **Display:** doble buffer ping-pong entre captura y display, coordinado con `std::atomic`.
 - **Pantalla:** la UI está dibujada para un lienzo de **320×240** (`UI_W×UI_H`). En paneles más grandes (ILI9488), `initDisplay()` restringe el área dibujable a una ventana centrada de ese tamaño, con un offset del panel en LovyanGFX. `tft.width()/height()` y la coordenada (0,0) se refieren a esa ventana. Para aprovechar toda la pantalla, el layout tiene que pasar a usar `SCREEN_W/H` (está en el plan).
 
 ## Reglas que no hay que romper
-1. **TFT y SD (y en el futuro el touch) comparten el bus SPI.** Todo acceso a `SD.*` o `tft.*` desde una tarea va dentro de `spiMutex`.
+1. **TFT, SD y touch comparten el bus SPI.** Todo acceso a `SD.*` o `tft.*` desde una tarea va dentro de `spiMutex`.
 2. **Hardware ILI9488:** su pin SDO/MISO **no se conecta**, porque no libera la línea y bloquea la SD. El panel se configura con `readable = false`: nunca leer de la pantalla.
 3. **Sin `#if DISPLAY_*` fuera de `display_config.h`**, salvo que un layout realmente difiera. Preferí las constantes `SCREEN_*` / `UI_*`.
 4. **Sincronización A/V:** `TARGET_FPS`, `AUDIO_BYTES_PER_FRAME` y la geometría DMA del I2S están acoplados (ver `shared.h` e `initMicrophone()`).

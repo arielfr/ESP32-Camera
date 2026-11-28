@@ -22,7 +22,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **Video Recording with Audio** — MJPEG video at 480×320, 10 FPS, with 16 kHz mono PCM audio via the built-in PDM microphone, saved as `.avi`
 - **Live Viewfinder** — Real-time 320×240 RGB565 camera preview on the TFT display
 - **Main Menu** — Encoder-driven main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse, Slideshow, and Exit options
-- **Camera Settings** — On-device configuration of 16 parameters (brightness, contrast, saturation, AE level, white balance, special effects, mirror, flip, JPEG quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, self-timer, slideshow interval, WiFi reset) with NVS persistence
+- **Camera Settings** — On-device configuration of 17 parameters (brightness, contrast, saturation, AE level, white balance, special effects, mirror, flip, JPEG quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, self-timer, slideshow interval, WiFi reset, touch calibration) with NVS persistence
 - **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter button
 - **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via encoder
 - **Slideshow Mode** — Auto-advance full-screen photo slideshow from the main menu; configurable interval (3 / 5 / 10 s); pause/resume (encoder click), exit (encoder long press), emergency exit (shutter)
@@ -107,16 +107,30 @@ For now the UI keeps its 320×240 layout, drawn in a window centred on the 480×
 | VCC | 3.3 V |
 | GND | GND |
 | CS | GPIO 1 |
-| RESET | GPIO 3 |
+| RESET | **3.3 V** (software reset; GPIO 3 is used by the touch T_CS) |
 | DC/RS | GPIO 2 |
 | SDI (MOSI) | GPIO 9 |
 | SCK | GPIO 7 |
 | LED (backlight) | 3.3 V |
 | SDO (MISO) | **not connected** — the ILI9488 does not release MISO and would block the SD card |
-| T_CLK, T_CS, T_DIN, T_DO, T_IRQ | not connected yet (touch support is planned) |
+| T_CS | GPIO 3 |
+| T_CLK | GPIO 7 (shared SCK) |
+| T_DIN | GPIO 9 (shared MOSI) |
+| T_DO | GPIO 8 (shared MISO, together with the SD card) |
+| T_IRQ | not connected (the touch is polled) |
 | SD_* (module's SD slot) | not used — photos/videos go to the XIAO Sense SD card |
 
 > If the module is powered from 3.3 V, check whether jumper **J1** must be bridged to bypass its on-board regulator.
+
+### Touch (ILI9488 build)
+The resistive touch panel works alongside the rotary encoder: every screen accepts both. Touch gestures are translated into the same actions as the encoder.
+- **Viewfinder:** tap = photo, hold 1 s = start recording, tap while recording = stop (it behaves like the shutter button). Tap the **MENU** label in the bottom bar to open the menu.
+- **Menus, gallery, delete dialog:** tap an item to select it. The **<** button (top-left) or a **long press anywhere** goes back.
+- **Gallery grid:** tap a thumbnail to open it; **<< / >>** in the footer, or a horizontal swipe, change the page.
+- **Photo / video view:** tap the left or right third for the previous / next file, the middle to delete (photo) or play (video).
+- **Settings:** tap a row to edit it, then tap the left third (−), right third (+) or middle (OK). Swipe up/down to scroll.
+- **Playback, slideshow, timelapse:** tap = pause/resume, long press = exit. During the self-timer, a tap cancels it.
+- **Calibration:** run it once: **hold the MENU button for 3 s** in the viewfinder (or **Settings → Touch Calib**) and tap the centre of each of the four crosses. It is stored in NVS; until then a rough default mapping is used.
 
 ---
 
@@ -238,13 +252,13 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 
 ### Camera Settings
 - Select "Settings" from the main menu
-- **CW / CCW** to browse the 15 parameters (scrollable list)
+- **CW / CCW** to browse the 17 parameters (scrollable list)
 - **Click** to enter edit mode (highlighted row turns yellow)
 - **CW / CCW** to adjust the value within its valid range
 - **Click** to confirm and save to NVS
 - **Long press** in edit mode cancels the change
 - **Long press** in browse mode returns to the main menu
-- Available settings: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, JPEG Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi
+- Available settings: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, JPEG Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi, Touch Calib (ILI9488 only)
 - **Reset Counter:** Resets the photo and video file counters in NVS to 0. Uses a two-step confirm (No / YES) to prevent accidental resets. After confirming, a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera will skip over existing filenames automatically, but gallery display will be out of order until the SD is clean)
 
 ### Slideshow Mode
@@ -269,7 +283,8 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 | File | Responsibility |
 |---|---|
 | `shared.h` | Common includes, defines, structs, enums, extern declarations, prototypes |
-| `display_config.h` | Display selection (ST7789 / ILI9488): TFT pins, LGFX class, screen/UI geometry |
+| `display_config.h` | Display selection (ST7789 / ILI9488): TFT and touch pins, LGFX class, screen/UI geometry |
+| `touch_input.cpp` | Touch (XPT2046): polling task, gestures, mapping to encoder events per screen, calibration |
 | `main.cpp` | setup/loop, FreeRTOS tasks (capture, display, recorder, input, SD monitor), ISRs, camera/mic init |
 | `avi_writer.cpp` | AVI file creation: startAVI, writeAVIFrameFromBuf, writeAVIAudioChunk, endAVI |
 | `wifi_server.cpp` | WiFi AP (credentials in NVS) + async web server with tabbed HTML file manager, WiFi settings and clock sync |
