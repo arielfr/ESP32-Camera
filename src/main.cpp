@@ -265,7 +265,7 @@ bool isFullScreenState(AppState s) {
          s == STATE_MENU_MAIN ||
          s == STATE_GALLERY_TYPE || s == STATE_GALLERY_PHOTOS || s == STATE_GALLERY_VIDEOS ||
          s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW || s == STATE_DELETE_CONFIRM ||
-         s == STATE_SETTINGS;
+         s == STATE_SETTINGS || s == STATE_WIFI_MODE;
 }
 
 void applyLayoutForState(AppState s) {

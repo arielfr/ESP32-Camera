@@ -262,8 +262,8 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
     }
 
     case STATE_WIFI_MODE:
-      // Only the "Press to exit" band, so a stray touch doesn't drop the connection
-      if (tap && y >= 205) emit(INPUT_ENC_CLICK);
+      // Only the header back button, so a stray touch doesn't drop the connection
+      if (back) emit(INPUT_ENC_CLICK);
       break;
 
     case STATE_GALLERY_TYPE:

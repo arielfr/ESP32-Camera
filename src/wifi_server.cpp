@@ -239,8 +239,9 @@ load();
 void loadWiFiCredentials(String &ssid, String &pass) {
   Preferences p;
   p.begin("wifi", false);  // read-write so a first boot creates the namespace instead of failing
-  ssid = p.getString("ssid", WIFI_DEFAULT_SSID);
-  pass = p.getString("pass", WIFI_DEFAULT_PASS);
+  // isKey() first: getString() on a missing key logs an error on every call
+  ssid = p.isKey("ssid") ? p.getString("ssid", WIFI_DEFAULT_SSID) : String(WIFI_DEFAULT_SSID);
+  pass = p.isKey("pass") ? p.getString("pass", WIFI_DEFAULT_PASS) : String(WIFI_DEFAULT_PASS);
   p.end();
   if (ssid.length() == 0) ssid = WIFI_DEFAULT_SSID;  // never start an AP with an empty name
 }
@@ -666,7 +667,7 @@ void startWiFiMode() {
   Serial.println("[WIFI] Web server started on port 80.");
 
   // Draw QR code + text credentials on TFT
-  applyLayoutForState(STATE_WIFI_MODE);  // the menu may be full-screen; the QR screen isn't yet
+  applyLayoutForState(STATE_WIFI_MODE);  // in case we come from a screen with the other layout
   drawWiFiQRScreen(ip);
 }
 
@@ -686,15 +687,12 @@ void stopWiFiMode() {
   WiFi.mode(WIFI_OFF);
   Serial.println("[WIFI] AP stopped.");
 
-  // Reinit camera
-  initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
-
-  // Clear TFT
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillScreen(TFT_BLACK);
-    xSemaphoreGive(spiMutex);
-  }
-
-  appState = STATE_IDLE;
-  Serial.println("[WIFI] Back to IDLE.");
+  // Back to the main menu (like every other screen's "back"), with WiFi Transfer
+  // still selected. The camera stays off, as in all menus; it is re-initialised
+  // when the menu exits to the viewfinder.
+  menuMainSelection = 1;
+  galleryNeedsRedraw = true;
+  appState = STATE_MENU_MAIN;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+  Serial.println("[WIFI] Back to menu.");
 }
