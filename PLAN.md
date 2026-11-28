@@ -88,7 +88,7 @@ Primero solo la pantalla; el touch va en el punto 8.
 **A verificar en la placa:**
 - [ ] Que la imagen salga centrada y con el borde negro limpio.
 - [ ] Colores: si salen invertidos → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (en `display_config.h`).
-- [ ] FPS del viewfinder (sale en el overlay) y que no se corte la grabación.
+- [x] FPS del viewfinder (~11) y que no se corte la grabación (arreglado; ver punto B).
 - [ ] Que la SD funcione con la pantalla conectada (SDO desconectado).
 - [ ] Puente J1 si se alimenta con 3.3 V.
 - [x] **Mantener las dos pantallas.** Se elige al compilar:
@@ -97,14 +97,19 @@ Primero solo la pantalla; el touch va en el punto 8.
   - En el código, los `#if` quedan concentrados en **un solo archivo** (p. ej. `src/display_config.h`): la clase LGFX de cada panel, más constantes de layout (`SCREEN_W`, `SCREEN_H`, offsets, tamaños). El resto del código usa esas constantes, sin `#if` desparramados. Solo se agregan `#if` puntuales donde un layout cambie de verdad.
 - [x] Estrategia de layout: **A primero** (que funcione) e iterar después.
 - [x] **Solo ILI9488** (2026-11-28): se quitó el entorno `st7789` y su código; el hardware original queda en el repo de origen.
-- [ ] (Iteración B) Rediseño a 480×320, pantalla por pantalla, con botones de tamaño dedo:
+- [x] (Iteración B) Rediseño a 480×320, pantalla por pantalla, con botones de tamaño dedo (terminado 2026-11-28, probado en la placa salvo lo marcado):
   - [x] Viewfinder (2026-11-28): preview 320×240 1:1 a la izquierda + columna de 160 px con estado (FPS / REC, SD, versión), disparo grande y MENU. Tocar el preview no hace nada. Sigue en ~11 FPS. Probado en la placa.
-  - [ ] Menú principal.
-  - [ ] Galería: selector, grilla, detalle de foto y video, confirmación de borrado.
-  - [ ] Settings (y la advertencia de Reset Counter).
-  - [ ] WiFi / QR (con el segundo QR de la URL, punto 3c).
-  - [ ] Timelapse, slideshow, self-timer, reproducción de video, calibración, mensajes, arranque.
-  - [ ] Al terminar: quitar la ventana de 320×240 (`setFullScreen(false)`, `UI_OFF_*`).
+  - [x] Menú principal: 5 tiles; se quitó Exit, el botón atrás es una parada más del encoder.
+  - [x] Galería: selector, grilla 4×3, detalle de foto y video (Delete en el encabezado; ahora se pueden borrar videos), confirmación de borrado.
+  - [x] Settings (y la advertencia de Reset Counter).
+  - [x] WiFi con dos QR (punto 3c). Salir vuelve al menú.
+  - [x] Timelapse (vuelve al menú), self-timer, calibración, mensajes. Se quitó el splash de arranque (~1,7 s menos).
+  - [ ] Probar en la placa: reproducción de video, slideshow y self-timer (el resto ya se probó).
+  - [x] Se quitó la ventana de 320×240. La calibración vieja del touch se convierte sola (`cal` → `calp`).
+- [x] Grabación: preview a 1/2 (240×160) en vez de 1/4; el tiempo va debajo del preview y la columna sigue mostrando FPS.
+- [x] Bug del STOP al grabar: el touch (driver SPI de LovyanGFX) dejaba el bus mal configurado y la SD fallaba; ahora se lee con el driver SPI de Arduino, con prioridad 5 y espera de 40 ms por el bus.
+- [ ] Investigar los **~5 FPS de grabación** (preview ~4,7). El bus SPI compartido con el ILI9488 parece el límite; opciones: mostrar el preview cada N frames, bajar la calidad JPEG o subir la frecuencia de la SD.
+- [ ] Hubo **un reinicio inesperado** en modo WiFi (no se repitió). Ahora el arranque loguea `[BOOT] Reset reason`; si vuelve a pasar, ver si fue brownout.
 
 ## 2. Versiones (`platformio.ini`)
 Estrategia acordada: **arrancar con las versiones más nuevas** y bajar solo si algo no compila o no funciona. Fijar la combinación que funcione.

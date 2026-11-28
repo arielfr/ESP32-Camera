@@ -21,7 +21,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **High-Resolution Photo Capture** — HD JPEG images (1280×720) saved to SD card
 - **Video Recording with Audio** — MJPEG video at 480×320, 10 FPS, with 16 kHz mono PCM audio via the built-in PDM microphone, saved as `.avi`
 - **Live Viewfinder** — Real-time 320×240 RGB565 camera preview on the TFT display
-- **Main Menu** — Encoder-driven main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse, Slideshow, and Exit options
+- **Main Menu** — Touch / encoder main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse and Slideshow (the header back button returns to the viewfinder)
 - **Camera Settings** — On-device configuration of 17 parameters (brightness, contrast, saturation, AE level, white balance, special effects, mirror, flip, JPEG quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, self-timer, slideshow interval, WiFi reset, touch calibration) with NVS persistence
 - **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter button
 - **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via encoder
@@ -109,15 +109,15 @@ For now the UI keeps its 320×240 layout, drawn in a window centred on the 480×
 
 > If the module is powered from 3.3 V, check whether jumper **J1** must be bridged to bypass its on-board regulator.
 
-### Touch (ILI9488 build)
-The resistive touch panel works alongside the rotary encoder: every screen accepts both. Touch gestures are translated into the same actions as the encoder.
-- **Viewfinder:** tap = photo, hold 1 s = start recording, tap while recording = stop (it behaves like the shutter button). Tap the **MENU** label in the bottom bar to open the menu.
-- **Menus, gallery, delete dialog:** tap an item to select it. The **<** button (top-left) or a **long press anywhere** goes back.
-- **Gallery grid:** tap a thumbnail to open it; **<< / >>** in the footer, or a horizontal swipe, change the page.
-- **Photo / video view:** tap the left or right third for the previous / next file, the middle to delete (photo) or play (video).
-- **Settings:** tap a row to edit it, then tap the left third (−), right third (+) or middle (OK). Swipe up/down to scroll.
-- **Playback, slideshow, timelapse:** tap = pause/resume, long press = exit. During the self-timer, a tap cancels it.
-- **Calibration:** run it once: **hold the MENU button for 3 s** in the viewfinder (or **Settings → Touch Calib**) and tap the centre of each of the four crosses. It is stored in NVS; until then a rough default mapping is used.
+### Touch
+The resistive touch panel works alongside the rotary encoder: every screen accepts both, and every button is finger-sized. Touch gestures are translated into the same actions as the encoder.
+- **Viewfinder:** 320×240 preview on the left, button column on the right (FPS, SD status, version, **shutter** and **MENU**). Shutter: tap = photo, hold 1 s = start recording, tap the red square = stop. Touching the preview does nothing. While recording, the elapsed time shows under the preview.
+- **Back:** the **<** button at the top-left of every screen, or a **long press anywhere** (same as the encoder long press). In the main menu the back button is also an encoder stop.
+- **Gallery:** Photos / Videos tiles; 4×3 thumbnail grid with **Prev / Next** (or swipe); in a photo or video, tap the sides for previous / next, **Delete** in the header, **▶** to play a video.
+- **Settings:** tap a row, then **−** / **+** and **OK** (header). ▲ / ▼ or a vertical swipe scroll a page.
+- **Video player:** pause/play and **STOP** buttons in the right column. **Slideshow:** tap = pause, swipe = next/previous, **<** = exit. **Timelapse:** **Pause / Stop** buttons. **Self-timer:** tap anywhere to cancel.
+- **WiFi:** two QR codes, one to join the camera's network and one to open the portal.
+- **Calibration:** run it once: **hold MENU for 3 s** in the viewfinder (or **Settings → Touch Calib**) and tap the centre of each of the four crosses. It is stored in NVS; until then a rough default mapping is used.
 
 ---
 
@@ -214,7 +214,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 - **Encoder click** from Idle → Main Menu
 - **Turn** (CW / CCW) to highlight an option, **click** to select
 - **Long press** at any level = go back (universal)
-- Menu items: **Gallery**, **WiFi Transfer**, **Settings**, **Timelapse**, **Slideshow**, **Exit**
+- Menu items: **Gallery**, **WiFi Transfer**, **Settings**, **Timelapse**, **Slideshow**; the header back button (also reachable by turning the encoder past Slideshow) returns to the viewfinder
 
 ### Gallery (Photos & Videos)
 - Select "Gallery" from the main menu → Gallery type selector (Photos / Videos)

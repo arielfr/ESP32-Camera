@@ -25,14 +25,15 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | Archivo | Rol |
 |---|---|
 | `shared.h` | **Punto de entrada.** Includes, pines (salvo TFT), constantes, `AppState`, `InputEvent`, structs, `extern` y prototipos compartidos. |
-| `display_config.h` | **Único lugar con código específico del panel.** Pines TFT y touch, clase `LGFX`, `SCREEN_W/H` (480×320), `UI_W/H` (lienzo viejo de 320×240 = tamaño del preview), `initDisplay()` y `setFullScreen()`. |
-| `main.cpp` | `setup()`, tareas FreeRTOS, ISRs del encoder, init de cámara y micrófono, máquina de estados del input, foto HD, timelapse, self-timer, animación de arranque. |
+| `display_config.h` | **Único lugar con código específico del panel.** Pines TFT y touch, clase `LGFX`, `SCREEN_W/H` (480×320), `UI_W/H` (tamaño del preview, 320×240) e `initDisplay()`. |
+| `main.cpp` | `setup()`, tareas FreeRTOS, ISRs del encoder, init de cámara y micrófono, máquina de estados del input (`handleNavEvent`), viewfinder, foto HD, timelapse, self-timer. |
 | `settings.cpp` | `CameraSettings` en NVS, `applySettings()`, UI del menú principal y de los settings. |
 | `gallery.cpp` | Galería (grilla y detalle), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
-| `qr_render.cpp` | Pantalla de emparejamiento WiFi (credenciales en texto + QR `WIFI:`). |
+| `qr_render.cpp` | Pantalla WiFi: QR `WIFI:` para unirse a la red + QR de la URL del portal, con los datos en texto. |
+| `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
 
 Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connections.fzz` (diagrama Fritzing). No son código.
@@ -43,10 +44,10 @@ Otros: `models/` (STL de la carcasa del hardware original), `images/` y `connect
 - **Input:** las ISRs, el polling del shutter y `taskTouch` generan `InputEvent` en `inputEventQueue`; `taskInput` los consume. La lógica de cada pantalla está en `handleNavEvent()` y solo entiende eventos del encoder: el touch se traduce con `translateTouch()` (que replica la geometría de cada layout; si cambiás un layout, actualizá sus zonas). Tocar el viewfinder actúa como el shutter físico (`touchShutterDown`).
 - **Video:** `taskCapture` → pool en PSRAM → `recFrameQueue` → `taskRecorder` escribe el AVI en la SD junto con el audio I2S. `recPoolFree` aplica backpressure.
 - **Display:** doble buffer ping-pong entre captura y display, coordinado con `std::atomic`.
-- **Pantalla (rediseño en curso):** cada estado usa el panel completo de 480×320 o la ventana vieja de 320×240 centrada. `isFullScreenState()` (`main.cpp`) dice cuál; `taskDisplay` llama a `applyLayoutForState()` antes de dibujar, y lo que entra a un estado y dibuja enseguida también lo llama. En modo ventana, `tft.width()/height()` y (0,0) son los de la ventana. Al rediseñar una pantalla: layout con `SCREEN_W/H`, sumarla a `isFullScreenState()`, mover sus zonas táctiles y botones de tamaño dedo (≥ ~60 px). El viewfinder ya está hecho (constantes `VF_*` en `shared.h`).
+- **Pantalla:** todas las pantallas usan el panel completo de 480×320. La geometría (rectángulos `UiRect`, constantes `VF_*`, `*_BTN`, `*Rect()`) está en `shared.h` y la usan tanto el dibujo como `translateTouch()`, para que no se desincronicen. Los componentes comunes (encabezado con botón atrás, tiles, botones) están en `ui_widgets.cpp`. Botones de tamaño dedo (≥ ~60 px). Las pantallas de cámara tienen el preview de 320×240 a la izquierda y una columna de botones a la derecha; `taskDisplay` la redibuja al volver a la cámara desde otra pantalla.
 
 ## Reglas que no hay que romper
-1. **TFT, SD y touch comparten el bus SPI.** Todo acceso a `SD.*` o `tft.*` desde una tarea va dentro de `spiMutex`.
+1. **TFT, SD y touch comparten el bus SPI.** Todo acceso a `SD.*`, `tft.*` o al touch desde una tarea va dentro de `spiMutex`. El touch se lee con el driver SPI de **Arduino** (el mismo de la SD), **no** con `Touch_XPT2046` de LovyanGFX: ese reescribe registros del bus y rompía las escrituras de la SD al grabar.
 2. **Hardware ILI9488:** su pin SDO/MISO **no se conecta**, porque no libera la línea y bloquea la SD. El panel se configura con `readable = false`: nunca leer de la pantalla.
 3. **Nada específico del panel fuera de `display_config.h`.** Los layouts usan `SCREEN_*` y constantes compartidas entre dibujo y touch.
 4. **Sincronización A/V:** `TARGET_FPS`, `AUDIO_BYTES_PER_FRAME` y la geometría DMA del I2S están acoplados (ver `shared.h` e `initMicrophone()`).
