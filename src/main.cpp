@@ -245,6 +245,8 @@ void allocateBuffers() {
   avi_chunk_order = (uint8_t*)ps_malloc(MAX_AVI_CHUNKS);
   if (!avi_chunk_order) Serial.println("[ERR] avi_chunk_order alloc failed!");
 
+  thumbCacheInit();
+
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
@@ -478,6 +480,8 @@ static void taskSDMonitor(void *pvParameters) {
         }
       }
 
+      // Card removed (maybe swapped): cached thumbnails may belong to another card
+      if (globalSDState.isMounted && !currentMount) thumbCacheClear();
       globalSDState.isMounted = currentMount;
       globalSDState.isFull = currentFull;
       globalSDState.errorMsg = msg;
@@ -746,6 +750,7 @@ static void handleNavEvent(const InputEvent &ev) {
           }
           Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
           if (ok) {
+            thumbCacheInvalidate(galleryFiles[galleryIndex]);
             free(galleryFiles[galleryIndex]);
             for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
               galleryFiles[i] = galleryFiles[i + 1];

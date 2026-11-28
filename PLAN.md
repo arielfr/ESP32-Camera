@@ -122,7 +122,8 @@ Primero solo la pantalla; el touch va en el punto 8.
 - [x] Lote 2 aplicado (2026-11-28, el usuario lo probó en la placa): el "PIC SAVED" queda en pantalla mientras se reinicia la cámara (mínimo 800 ms) en vez de esperar 1 s y recién después reiniciarla; el watchdog de la cámara (cada 30 s en el viewfinder) re-aplica los ajustes y reinicia AEC/AGC/AWB por SCCB en vez de reiniciar la cámara (ya no congela ~0,4 s; si vuelve el tinte verde, restaurar `initCamera()` ahí); `/api/preview` lee cada foto de una sola vez a PSRAM. Después:
   - [x] Medición del viewfinder (`DEBUG_PERF`): `fb_get` 77 ms, copia 12 ms, envío SPI 47 ms → el límite era la cámara. **XCLK 20 → 24 MHz: 11,1 → 14,8 FPS** en el viewfinder y foto 1,40 → 1,19 s; el video sigue en ~9,8 FPS. Probado en la placa.
   - [x] SD a más de 20 MHz: descartado (decisión del usuario; ganancia chica, riesgo de corromper la SD).
-  - [ ] Caché de miniaturas en PSRAM: solo si la galería se siente lenta.
+  - [x] Caché de miniaturas en PSRAM (120 miniaturas, ~1,5 MB, por nombre de archivo; se invalida al borrar y al sacar la SD). Medido: página nueva 4,45 s → página ya vista **52 ms**. Probado en la placa, incluido el borrado.
+  - [ ] La primera carga tarda ~370 ms por miniatura (más de lo estimado). Medir qué parte pesa: apertura del archivo, lectura de la SD o decodificación/escalado.
   - [ ] Menos frames de calentamiento de la foto (hoy 15 ≈ 1,2 s): riesgo de exposición sin estabilizar.
 - [ ] Hubo **un reinicio inesperado** en modo WiFi (no se repitió). Ahora el arranque loguea `[BOOT] Reset reason`; si vuelve a pasar, ver si fue brownout.
 

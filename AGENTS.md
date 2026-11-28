@@ -28,7 +28,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `display_config.h` | **Único lugar con código específico del panel.** Pines TFT y touch, clase `LGFX`, `SCREEN_W/H` (480×320), `UI_W/H` (tamaño del preview, 320×240) e `initDisplay()`. |
 | `main.cpp` | `setup()`, tareas FreeRTOS, ISRs del encoder, init de cámara y micrófono, máquina de estados del input (`handleNavEvent`), viewfinder, foto HD, timelapse, self-timer. |
 | `settings.cpp` | `CameraSettings` en NVS, `applySettings()`, UI del menú principal y de los settings. |
-| `gallery.cpp` | Galería (grilla y detalle), extracción de frames de AVI, reproducción de video, slideshow. |
+| `gallery.cpp` | Galería (grilla y detalle), caché de miniaturas en PSRAM (`thumbCache*`: invalidar al borrar archivos), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |

@@ -466,6 +466,13 @@ void playVideoOnTFT();
 void drawGridCursor(int col, int row, uint16_t color);
 void clearGridCursor(int col, int row);
 void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
+
+// Thumbnail cache (gallery.cpp): decoded RGB565 grid thumbnails in PSRAM, keyed by
+// file name, so revisiting a page needs no SD read or JPEG decode.
+#define THUMB_CACHE_SLOTS 120                     // 10 grid pages, ~1.5 MB PSRAM
+void thumbCacheInit();                             // once at boot (allocateBuffers)
+void thumbCacheInvalidate(const char *path);       // after deleting a file
+void thumbCacheClear();                            // SD card removed / swapped
 void runSlideshow();
 
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
