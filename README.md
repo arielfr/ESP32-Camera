@@ -120,6 +120,15 @@ Models, their parameters and the component dimensions used to design them are do
 
 The bezel frames the glass and the module PCB sits behind it, inside the perimeter wall. **Assembly:** 4× M3 brass heat-set inserts (default: 4 mm long, 4.0 mm hole) melted into the bosses from the back, and 4× M3×6 screws through the PCB mounting holes. Prints face down without supports. Measure your module and adjust the parameters before printing.
 
+### Camera front for the XIAO ESP32-S3 Sense (not test-printed yet)
+
+| File | Description |
+|---|---|
+| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a cradle for the XIAO and a hole for the lens only |
+| [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters (lens size and position are placeholders: measure your board first) |
+
+The bezel goes at the back and the front at the front; they meet rim to rim (no fasteners between them yet). Both include [`case_common.scad`](models/case_common.scad), the shared outline.
+
 ### Community parts
 
 | Part | Link |

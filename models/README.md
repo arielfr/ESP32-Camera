@@ -10,11 +10,20 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 |---|---|---|
 | [`tft35_bezel.scad`](tft35_bezel.scad) | Marco frontal de la pantalla de 3,5", paramétrico (OpenSCAD). Es la fuente: se edita este. | Sin imprimir |
 | [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 7,9. | Sin imprimir |
+| [`camera_front.scad`](camera_front.scad) | Frente de la cámara: apoyo para la XIAO Sense y agujero para el lente. Paramétrico. | Sin imprimir; posición y medidas del lente sin medir |
+| [`camera_front.stl`](camera_front.stl) | El mismo frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. | Sin imprimir |
+| [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), incluido por las dos piezas para que siempre coincidan. No genera STL. | — |
 
-Regenerar el STL después de cambiar el `.scad` (OpenSCAD en macOS: `brew install --cask openscad@snapshot`; la cask estable está deshabilitada en Homebrew):
+El marco va atrás y el frente adelante; se unen borde contra borde (todavía no tienen tornillos ni guías entre sí).
+
+Regenerar los STL después de cambiar un `.scad` (OpenSCAD en macOS: `brew install --cask openscad@snapshot`; la cask estable está deshabilitada en Homebrew). Si cambiás `case_common.scad`, regenerá los dos:
 
 ```bash
 openscad -o models/tft35_bezel.stl models/tft35_bezel.scad
+```
+
+```bash
+openscad -o models/camera_front.stl models/camera_front.scad
 ```
 
 ### Marco frontal de la pantalla (`tft35_bezel`)
@@ -38,6 +47,31 @@ Parámetros por defecto:
 | `insert_len` (largo del inserto) | 4,0 | Agujero ciego de `insert_len` + 0,5. Para los M3×5,75 de la carcasa original: `insert_len = 5.75` y `plate_t = 2.6` (si no, el `assert` corta el render) |
 | `window_margin` | 0,5 | |
 | `window_chamfer` | 1,5 | |
+
+### Frente de la cámara (`camera_front`)
+
+- Caja abierta con el mismo contorno y pared que el marco: placa frontal de 2,0 y pared hasta una profundidad total de 25.
+- La XIAO va paralela a la placa frontal, con la placa de expansión (lado de la cámara) hacia adelante. Cuatro esquinas en L la ubican y cuatro apoyos fijan su distancia a la placa, de modo que solo el lente pasa por el agujero redondo y su punta queda 0,5 detrás del frente.
+- Agujero = diámetro del lente + 0,3 por lado, con chaflán de 45° de 1,0 en el frente para no recortar la imagen.
+- `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
+- Se imprime boca abajo, sin soportes.
+- Pendiente: sujetar la XIAO (hoy entra a presión; sin traba), acceso al USB-C, unión con el marco (tornillos o guías) y salida de los cables a la pantalla.
+
+Parámetros por defecto:
+
+| Parámetro | Valor | Nota |
+|---|---|---|
+| `board` | 21,0 × 17,8 | Medida publicada por Seeed |
+| `lens_d` (diámetro del lente) | 8,0 | **Supuesto: medir** |
+| `lens_off` (centro del lente desde la esquina de la placa) | 10,5 × 8,9 | **Supuesto (centrado): medir** |
+| `lens_h` (punta del lente sobre la cara de la placa de expansión) | 4,0 | **Supuesto: medir**. Define la altura de los apoyos (`lens_h + lens_recess − plate_t`) |
+| `depth` (profundidad total) | 25,0 | Atrás tiene que entrar la XIAO (~15) y el header de la pantalla (8,38 detrás de su PCB) más los cables |
+| `plate_t` | 2,0 | |
+| `fit` | 0,3 | |
+| `lens_recess` | 0,5 | |
+| `hole_chamfer` | 1,0 | |
+| `lens_pos` | centro del frente | Visto desde el frente |
+| `corner_t` / `corner_arm` / `corner_extra` / `ledge` | 1,6 / 5,0 / 4,0 / 3,0 | Esquinas en L y apoyos |
 
 ## Componentes
 
@@ -72,6 +106,8 @@ Referencias: X sobre el lado de 98 (los pines en el extremo +X), Y sobre el lado
 | Con la placa de expansión (cámara, mic, microSD) | ~21 × 17,8 × 15 |
 
 La cámara OV2640 va en un flex: su posición depende de cómo se doble. Medidas nominales de Seeed, no verificadas con calibre.
+
+Seeed **no publica** en texto el diámetro del lente, su posición sobre la placa ni su altura, ni la posición del USB-C, de la ranura microSD o del conector de antena. Solo están en los archivos CAD de la [wiki](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) (DXF sin cotas, STEP, proyecto KiCad). Hay que medirlos y anotarlos acá. Además, según la wiki, las placas nuevas ya no traen OV2640 sino OV5640 u OV3660, con otro módulo de cámara.
 
 ### Encoder EC11
 

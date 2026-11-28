@@ -12,8 +12,10 @@
 // 56.34 mm side, origin at the PCB corner. Z = 0 is the bezel front face; the
 // part prints face down (front on the bed), so no supports are needed.
 
+include <case_common.scad>
+
 /* ---------------- Module (MSP3520 drawing) ---------------- */
-pcb          = [98.00, 56.34];  // PCB outline
+pcb          = tft_pcb;         // PCB outline (98 x 56.34, in case_common.scad)
 pcb_t        = 1.60;            // PCB thickness
 hole_off     = [3.00, 3.42];    // hole centre from the PCB corner
 hole_pitch   = [92.00, 49.50];  // hole centre to centre
@@ -37,8 +39,8 @@ boss_d        = 7.5;   // boss outer diameter (trimmed where it meets the glass)
 
 /* ---------------- Bezel ---------------- */
 plate_t       = 2.0;   // front plate thickness
-wall_t        = 2.0;   // perimeter wall thickness
-fit           = 0.3;   // clearance around the PCB and the glass
+wall_t        = case_wall;  // perimeter wall thickness (case_common.scad)
+fit           = case_fit;   // clearance around the PCB and the glass
 // Extra boss height over the glass stack so the screws never press the glass.
 boss_gap      = 0.1;
 // Window: active area plus this margin on each side.
