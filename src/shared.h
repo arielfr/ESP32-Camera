@@ -82,6 +82,9 @@
 static constexpr int  PHOTO_QUALITY_LEVELS[] = { 12, 8, 4 };
 static constexpr int  PHOTO_QUALITY_COUNT    = 3;
 static constexpr const char *PHOTO_QUALITY_NAMES[] = { "Normal", "High", "Best" };
+// Typical HD photo size per level (measured, KB): the remaining-photos estimate
+// uses it until a photo has been taken at the current level.
+static constexpr int  PHOTO_QUALITY_EST_KB[] = { 30, 37, 59 };
 // Index of the level closest to a stored value (older firmware allowed 4..63).
 inline int photoQualityLevel(int q) {
   int best = 0;
@@ -90,6 +93,11 @@ inline int photoQualityLevel(int q) {
   return best;
 }
 #define IDLE_JPEG_QUALITY 0
+
+// Image effects (OV2640 special_effect values 0..FX_COUNT-1): Settings > Effect
+// and the FX button of the viewfinder.
+static constexpr int FX_COUNT = 7;
+static constexpr const char *FX_NAMES[FX_COUNT] = { "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia" };
 // While recording, draw the preview for 1 of every N frames (1 = every frame).
 // 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
 // 2 -> ~9 FPS at quality 12).
@@ -147,6 +155,10 @@ inline int photoQualityLevel(int q) {
 #define REC_BUF_SIZE       (80 * 1024)
 #define REC_POOL_SIZE       3
 
+// ================= SD CARD =================
+// Free space kept in reserve: below it the card counts as full.
+#define SD_RESERVE_BYTES   (10ULL * 1024 * 1024)
+
 // ================= GALLERY =================
 #define GALLERY_MAX_FILES  2000
 #define GALLERY_NAME_LEN   24
@@ -185,6 +197,17 @@ struct UiRect {
   int16_t x, y, w, h;
   bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
+// Bands above and below the preview (VF_IMG_Y = 40 px each). Top-left: photos
+// left on the card. Bottom: GRID and FX buttons (idle only; while recording the
+// bottom band shows the elapsed time).
+#define VF_BOT_BAND_Y   (VF_IMG_Y + UI_H)            // 280
+static constexpr UiRect VF_GRID_BTN = { 6,   VF_BOT_BAND_Y + 3, 118, 34 };
+static constexpr UiRect VF_FX_BTN   = { 132, VF_BOT_BAND_Y + 3, 182, 34 };
+// The band is only 40 px tall, so the tap zones reach 24 px up into the preview
+// (which ignores taps): 64 px, finger-sized.
+static constexpr UiRect VF_GRID_HIT = { 0,   VF_BOT_BAND_Y - 24, 128, SCREEN_H - VF_BOT_BAND_Y + 24 };
+static constexpr UiRect VF_FX_HIT   = { 128, VF_BOT_BAND_Y - 24, UI_W - 128, SCREEN_H - VF_BOT_BAND_Y + 24 };
+
 #define UI_HEADER_H     56                                 // title bar with back button
 static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
 static constexpr UiRect UI_BACK_HIT = { 0, 0, 110, 60 };   // its (larger) tap zone
@@ -350,6 +373,9 @@ extern int videoNumber;
 extern unsigned long recordingStartTime;
 extern File videoFile;
 extern TaskHandle_t taskDisplayHandle;
+extern TaskHandle_t sdMonitorHandle;
+extern std::atomic<uint32_t> sdFreeKB;        // free space on the card (taskSDMonitor)
+extern std::atomic<uint32_t> sdClusterBytes;  // FAT cluster size of the card
 
 // Display double buffer
 extern uint8_t *dispBuf[2];
@@ -410,12 +436,26 @@ void enterMenuMain();
 void exitMenuToIdle();
 void emergencyExitToIdle();
 void showTFTMessage(const char *msg, uint16_t color, int durationMs = 0);
+void sdRequestCheck();   // ask taskSDMonitor to try mounting the card now
+// Viewfinder bottom bar (taskInput: encoder in IDLE, touch via translateTouch)
+void vfToggleGrid();          // rule-of-thirds overlay on / off (saved in NVS)
+void vfCycleEffect(int dir);  // next (+1) / previous (-1) image effect (saved)
 
 // ================= FUNCTION PROTOTYPES — avi_writer.cpp =================
 void startAVI(File &file, int fps, int width, int height);
 bool writeAVIFrameFromBuf(File &file, uint8_t *buf, size_t len);
 bool writeAVIAudioChunk(File &file, uint8_t *buf, size_t bytes);
 void endAVI(File &file, int fps, int width, int height);
+// Crash safety: the path of the clip being recorded is kept in NVS until endAVI()
+// finishes it. If the power or the card goes first, recoverInterruptedVideo()
+// rebuilds its header and index from the chunks on the card (taskSDMonitor, when
+// the card is mounted). The recorder flushes the file every AVI_FLUSH_FRAMES.
+#define AVI_FLUSH_FRAMES 10
+void aviMarkRecording(const char *path);
+void aviClearRecording();
+void recoverInterruptedVideo();
+extern std::atomic<bool> aviRecoveryBusy;     // a clip is being repaired: don't record
+extern std::atomic<bool> aviRecoveryPending;  // endAVI() left a clip incomplete
 
 // ================= FUNCTION PROTOTYPES — wifi_server.cpp =================
 void startWiFiMode();

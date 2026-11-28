@@ -304,9 +304,11 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
 
   switch (appState) {
     case STATE_IDLE:
-      // The shutter is handled in taskTouch; here only MENU (side column on the
-      // full-screen layout, bottom status bar otherwise).
+      // The shutter is handled in taskTouch; here MENU (side column) and the
+      // bottom bar: GRID toggles the overlay, FX = encoder turn (next effect).
       if (tap && vfMenuHit(x, y)) emit(INPUT_ENC_CLICK);
+      else if (tap && VF_GRID_HIT.contains(x, y)) vfToggleGrid();
+      else if (tap && VF_FX_HIT.contains(x, y)) emit(INPUT_ENC_CW);
       break;
 
     case STATE_MENU_MAIN: {

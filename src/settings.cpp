@@ -21,6 +21,12 @@ void loadCameraSettings() {
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
   p.end();
   Serial.println("[NVS] Camera settings loaded.");
+  if (DEBUG_PERF) {
+    Serial.printf("[NVS] bright %d contr %d sat %d ae %d wb %d fx %d hmirr %d vflip %d jpgq %d\n",
+                  camSettings.brightness, camSettings.contrast, camSettings.saturation,
+                  camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
+                  camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality);
+  }
 }
 
 void saveCameraSettings() {
@@ -102,7 +108,6 @@ void drawMenuMain() {
 // Text for a setting's value (row index i). `editing` matters for the action rows.
 static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   static const char* const wbLabels[] = { "Auto", "Sunny", "Cloud", "Office", "Home" };
-  static const char* const fxLabels[] = { "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia" };
   const int vals[SETTINGS_COUNT] = {
     camSettings.brightness, camSettings.contrast, camSettings.saturation,
     camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
@@ -123,7 +128,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   } else if (i == 4) {
     snprintf(valBuf, n, "%s", wbLabels[constrain(v, 0, 4)]);
   } else if (i == 5) {
-    snprintf(valBuf, n, "%s", fxLabels[constrain(v, 0, 6)]);
+    snprintf(valBuf, n, "%s", FX_NAMES[constrain(v, 0, 6)]);
   } else if (i == 6 || i == 7 || i == 11) {   // Mirror, Flip, Light
     snprintf(valBuf, n, "%s", v ? "On" : "Off");
   } else if (i == 9 || i == 10) {
