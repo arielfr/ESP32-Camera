@@ -1,7 +1,7 @@
 # Plan de trabajo del fork (temporal)
 
 > Archivo de trabajo. Se borra cuando estén cerrados todos los puntos.
-> Estado: puntos 1, 2, 3 (salvo 3c y el rediseño), 4, 5 y 7 implementados y compilando. **Falta la prueba en hardware.**
+> Estado (2026-11-28): todo implementado y probado en la placa salvo lo que sigue sin marcar.
 > Orden de ejecución: 0 → 1 → 2 → … → 8 (el touch va al final).
 
 ---
@@ -12,31 +12,31 @@
 **Antes de cablear**
 - [x] Extensión pioarduino IDE instalada en la Mac.
 - [x] Haber compilado al menos una vez en la Mac sin errores.
-- [ ] Cablear el ILI9488 según la tabla del README:
+- [x] Cablear el ILI9488 según la tabla del README:
   - VCC→3.3 V, GND→GND, CS→GPIO 1, RESET→3.3 V, DC/RS→GPIO 2, SDI(MOSI)→GPIO 9, SCK→GPIO 7, LED→3.3 V.
-- [ ] ⚠️ **SDO(MISO) del módulo SIN CONECTAR.** El ILI9488 no libera esa línea y bloquearía la SD.
-- [ ] ⚠️ **Cambio de cableado (touch):** RESET de la pantalla → **3.3 V** (ya no a GPIO 3). T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar.
-- [ ] SD_* del módulo sin conectar.
-- [ ] Puente **J1** (al lado de U1): si la pantalla no prende o titila con 3.3 V, revisar si hay que soldarlo para saltear el regulador. No está confirmado.
+- [x] ⚠️ **SDO(MISO) del módulo SIN CONECTAR.** El ILI9488 no libera esa línea y bloquearía la SD.
+- [x] ⚠️ **Cambio de cableado (touch):** RESET de la pantalla → **3.3 V** (ya no a GPIO 3). T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar.
+- [x] SD_* del módulo sin conectar.
+- [x] Puente **J1**: no hizo falta, la pantalla funciona con 3.3 V.
 
 **Al flashear**
-- [ ] Elegir el entorno `ili9488` (barra de VS Code, o `pio run -e ili9488 -t upload`).
-- [ ] Abrir el monitor serie a 115200. Al arrancar debe aparecer `[TFT] Display: ILI9488 3.5in (480x320 panel, UI 320x240)`.
+- [x] Elegir el entorno `ili9488` (barra de VS Code, o `pio run -e ili9488 -t upload`).
+- [x] Abrir el monitor serie a 115200. Al arrancar debe aparecer `[TFT] Display: ILI9488 3.5in (480x320 panel, UI 320x240)`.
 
 **Qué verificar**
 - [x] La interfaz se ve centrada, con el borde negro limpio (sin basura en los bordes). (2026-11-28)
 - [x] Colores OK (2026-11-28). Pendiente opcional: bajar un poco el contraste. Si salen en negativo → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (`src/display_config.h`).
 - [x] FPS del viewfinder: **11,1 estable** con SD (2026-11-28). Sin SD oscila 5–10 porque el monitor de SD reintenta montar cada ~3 s y retiene el bus SPI ~600 ms. El negro tiene light bleeding: es del panel TN, no del firmware.
-- [ ] La SD se detecta (punto verde) con la pantalla conectada.
-- [ ] Sacar una foto, grabar un video corto, abrir la galería y reproducir el video.
-- [ ] Touch: Settings → Touch Calib, después probar cada pantalla con el dedo (ver punto 8).
-- [ ] Entrar a WiFi Transfer: la red `ESP32-Camera` aparece **abierta**, el QR conecta sin password y se puede descargar un archivo desde el navegador.
+- [x] La SD se detecta (punto verde) con la pantalla conectada.
+- [x] Sacar una foto, grabar un video corto, abrir la galería y reproducir el video.
+- [x] Touch: Settings → Touch Calib, después probar cada pantalla con el dedo (ver punto 8).
+- [x] Entrar a WiFi Transfer: la red `ESP32-Camera` aparece **abierta**, el QR conecta sin password y se puede descargar un archivo desde el navegador.
 - [ ] Portal → "WiFi settings": poner un password, reconectar con el password nuevo y verificar que la pantalla y el QR muestran los datos nuevos. Después, Settings → **Reset WiFi** → la red vuelve a `ESP32-Camera` abierta.
 - [ ] Hora: abrir el portal (el monitor serie muestra `[WIFI] Clock set from browser: …`), salir, sacar una foto y verificar con `exiftool` que `DateTimeOriginal` es la hora actual y que no hay `Artist`. Verificar que la fecha de modificación del archivo también es la actual.
-- [ ] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
+- [x] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
-- [ ] El arranque ya no muestra `github/barkinsarikartal`.
-- [ ] Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
+- [x] El arranque ya no muestra `github/barkinsarikartal`.
+- [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---
 
@@ -56,7 +56,7 @@ Formas de probar:
 - [x] Extensión **pioarduino IDE** instalada en VS Code en la Mac (2026-11-27). Se eligió porque la plataforma fijada en `platformio.ini` es la de pioarduino: misma gente, combinación probada. `.vscode/extensions.json` ahora recomienda solo pioarduino y marca `platformio.platformio-ide` como no deseada (las dos juntas chocan).
 - [x] Primera compilación en la Mac (`ili9488`): OK (2026-11-27).
 - [x] Primer arranque en la placa (2026-11-28), solo XIAO + cámara, sin pantalla ni SD: flashea, arranca con Arduino 4.0/IDF 6.1, la cámara inicializa, se arma el EXIF (164 bytes), PSRAM libre ~7,2 MB, sin reinicios en 20 s. Los `nvs_open failed: NOT_FOUND` del primer boot son normales (namespaces todavía vacíos).
-- [ ] Probar en la placa con la pantalla original o la nueva (ver punto 1).
+- [x] Probar en la placa con la pantalla original o la nueva (ver punto 1).
 - [ ] (Más adelante) Sumar tests `native` para la lógica pura y, opcionalmente, un GitHub Action que compile.
 
 ## 1. ⭐ Adaptar a la pantalla Hosyond 3.5" ILI9488 (320×480, SPI, touch) — PRIORIDAD
@@ -86,11 +86,11 @@ Primero solo la pantalla; el touch va en el punto 8.
 - Los dos entornos compilan.
 
 **A verificar en la placa:**
-- [ ] Que la imagen salga centrada y con el borde negro limpio.
-- [ ] Colores: si salen invertidos → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (en `display_config.h`).
+- [x] Que la imagen salga centrada y con el borde negro limpio.
+- [x] Colores: si salen invertidos → `pcfg.invert`; si rojo y azul están cambiados → `pcfg.rgb_order` (en `display_config.h`).
 - [x] FPS del viewfinder (~11) y que no se corte la grabación (arreglado; ver punto B).
-- [ ] Que la SD funcione con la pantalla conectada (SDO desconectado).
-- [ ] Puente J1 si se alimenta con 3.3 V.
+- [x] Que la SD funcione con la pantalla conectada (SDO desconectado).
+- [x] Puente J1 si se alimenta con 3.3 V (no hizo falta).
 - [x] **Mantener las dos pantallas.** Se elige al compilar:
   - `platformio.ini` con una sección común `[env]` y dos entornos, `[env:st7789]` y `[env:ili9488]`, que solo agregan `-DDISPLAY_ST7789` o `-DDISPLAY_ILI9488`.
   - Uso: `pio run -e ili9488 -t upload`, o elegir el entorno en la barra de VS Code. `default_envs` define cuál se usa si no se indica ninguno.
@@ -164,10 +164,10 @@ Estrategia acordada: **arrancar con las versiones más nuevas** y bajar solo si 
 
 ### 3c. QR con nombre y password visibles
 - **Qué hace el QR:** codifica `WIFI:S:<ssid>;T:WPA;P:<password>;;`, el formato estándar que reconocen las cámaras de iOS y Android. Al escanearlo, el celular ofrece "Conectarse a la red" sin tipear nada. **Solo conecta a la red; no abre el portal.** Después hay que entrar a `http://192.168.4.1` a mano.
-- [ ] (Pospuesto para el rediseño de la UI) Un segundo QR con la URL `http://192.168.4.1`: mostrar los dos a la vez o elegir con un botón.
+- [x] (Pospuesto para el rediseño de la UI) Un segundo QR con la URL `http://192.168.4.1`: mostrar los dos a la vez o elegir con un botón.
 - **Ya se hace así hoy:** la pantalla de emparejamiento muestra a la izquierda el SSID, el password y la IP en texto, y a la derecha el QR.
 - [x] Ajustarla para que lea las credenciales guardadas en NVS. Escapa los caracteres especiales del URI y elige la versión del QR según el largo.
-- [ ] Rediseñarla para 480×320 (punto 1).
+- [x] Rediseñarla para 480×320 (punto 1).
 
 ## 4. Quitar los metadatos de autor ✅ (2026-11-27)
 - [x] EXIF de las fotos: quitar el tag `Artist` (`exif_writer.cpp`). Hay que ajustar la cantidad de entradas de IFD0 (de 5 a 4) y los offsets.
@@ -211,10 +211,10 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 - Pantallas: menú (tocar celda), selector de galería, grilla (miniatura, `<<`/`>>` o swipe para paginar), detalle de foto/video (tercios: anterior / acción / siguiente), confirmación de borrado, settings (tocar fila; al editar: tercio izquierdo −, derecho +, centro OK; swipe para scroll), WiFi (tocar la franja "Press to exit"), reproducción/slideshow/timelapse (tap = pausa, mantener = salir).
 
 **A verificar en la placa:**
-- [ ] Cablear: T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar, **RESET de la pantalla→3.3 V**.
+- [x] Cablear: T_CS→GPIO 3, T_CLK→GPIO 7, T_DIN→GPIO 9, T_DO→GPIO 8, T_IRQ sin conectar, **RESET de la pantalla→3.3 V**.
 - [x] La pantalla inicializa bien sin pin de reset, también tras flashear sin cortar la alimentación. (2026-11-28)
 - [x] El monitor serie muestra `[TOUCH] XPT2046 polling started`. Sin calibrar, `[TOUCH] No calibration stored…`. (2026-11-28)
 - [x] Calibración OK (2026-11-28). El mapeo por defecto venía con los dos ejes invertidos; se corrigió con lecturas reales (raw ~900–3400). Se agregó el atajo **mantener MENU 3 s** en el viewfinder, porque llegar a la fila con el touch sin calibrar era difícil. Log de debug: `PLATFORMIO_BUILD_FLAGS=-DDEBUG_TOUCH=1`.
-- [ ] Recorrer cada pantalla con touch y con encoder. La SD sigue funcionando con el touch en el bus (TFT + SD + touch).
-- [ ] FPS del viewfinder con el polling del touch activo (debería bajar muy poco).
-- [ ] Ajustar si hace falta: umbrales en `touch_input.cpp` (`TOUCH_LONG_MS`, `TOUCH_SWIPE_MIN`, `TOUCH_MOVE_TOL`).
+- [ ] Recorrer cada pantalla con touch (hecho) y con **encoder** (pendiente: el encoder y el shutter físico todavía no se cablearon). La SD sigue funcionando con el touch en el bus (TFT + SD + touch).
+- [x] FPS del viewfinder con el polling del touch activo (debería bajar muy poco).
+- [x] (No hizo falta) Ajustar umbrales en `touch_input.cpp` (`TOUCH_LONG_MS`, `TOUCH_SWIPE_MIN`, `TOUCH_MOVE_TOL`).
