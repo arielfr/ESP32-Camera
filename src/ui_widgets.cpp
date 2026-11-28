@@ -98,3 +98,21 @@ void uiDrawInfoLine(const char *text, int cy) {
   tft.drawString(text, SCREEN_W / 2, cy);
   uiResetFont();
 }
+
+void uiDrawArrowButton(const UiRect &r, bool up, bool enabled) {
+  uint16_t fg = enabled ? TFT_WHITE : 0x4208;
+  tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? 0x2104 : TFT_BLACK);
+  tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, enabled ? 0x7BEF : 0x2104);
+  int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  if (up) tft.fillTriangle(cx, cy - 14, cx - 16, cy + 10, cx + 16, cy + 10, fg);
+  else    tft.fillTriangle(cx, cy + 14, cx - 16, cy - 10, cx + 16, cy - 10, fg);
+}
+
+void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t fg) {
+  tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
+  tft.setFont(&fonts::FreeSansBold18pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(fg);
+  tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2);
+  uiResetFont();
+}

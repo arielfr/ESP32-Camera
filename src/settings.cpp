@@ -96,21 +96,11 @@ void drawMenuMain() {
 }
 
 
-void drawSettingsMenu() {
-  static const char* const names[SETTINGS_COUNT] = {
-    "Brightness", "Contrast", "Saturation", "Auto Exposure Level",
-    "White Balance", "Effect", "Horizontal Mirror", "Vertical Flip", "JPEG Quality",
-    "Timelapse Interval", "Rec Limit", "Flashlight", "Reset Counter",
-    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib"
-  };
-  static const char* const wbLabels[] = {
-    "Auto", "Sunny", "Cloud", "Office", "Home"
-  };
-  static const char* const fxLabels[] = {
-    "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia"
-  };
-
-  int vals[SETTINGS_COUNT] = {
+// Text for a setting's value (row index i). `editing` matters for the action rows.
+static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
+  static const char* const wbLabels[] = { "Auto", "Sunny", "Cloud", "Office", "Home" };
+  static const char* const fxLabels[] = { "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia" };
+  const int vals[SETTINGS_COUNT] = {
     camSettings.brightness, camSettings.contrast, camSettings.saturation,
     camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
     camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality,
@@ -119,113 +109,88 @@ void drawSettingsMenu() {
     camSettings.selftimer_seconds, camSettings.slideshow_interval,
     resetCounterConfirm, 0
   };
+  const int v = vals[i];
+  if (i == 12) {                    // Reset counters — action row
+    if (editing) snprintf(valBuf, n, "%s", v ? "YES" : "No");
+    else         snprintf(valBuf, n, "P:%d V:%d", pictureNumber, videoNumber);
+  } else if (i == 15) {             // Reset WiFi — action row (shares the confirm flag)
+    snprintf(valBuf, n, "%s", editing ? (v ? "YES" : "No") : "Defaults");
+  } else if (i == 16) {             // Touch calibration — runs on click
+    snprintf(valBuf, n, "Run");
+  } else if (i == 4) {
+    snprintf(valBuf, n, "%s", wbLabels[constrain(v, 0, 4)]);
+  } else if (i == 5) {
+    snprintf(valBuf, n, "%s", fxLabels[constrain(v, 0, 6)]);
+  } else if (i == 6 || i == 7 || i == 11) {   // Mirror, Flip, Light
+    snprintf(valBuf, n, "%s", v ? "On" : "Off");
+  } else if (i == 9 || i == 10) {
+    if (i == 10 && v == 0) snprintf(valBuf, n, "Off");
+    else if (v < 60)       snprintf(valBuf, n, "%ds", v);
+    else                   snprintf(valBuf, n, "%dm", v / 60);
+  } else if (i == 13) {             // Self-timer: 0 = Off
+    if (v == 0) snprintf(valBuf, n, "Off");
+    else        snprintf(valBuf, n, "%ds", v);
+  } else if (i == 14) {             // Slideshow interval
+    snprintf(valBuf, n, "%ds", v);
+  } else {
+    snprintf(valBuf, n, "%d", v);
+  }
+}
+
+// Settings list on the 480x320 panel (geometry in shared.h, shared with translateTouch).
+// Browse: tap a row (or turn + click). Edit: - / + buttons (or turn), OK in the header
+// or a tap on the name (or click) confirms, back cancels.
+void drawSettingsMenu() {
+  static const char* const names[SETTINGS_COUNT] = {
+    "Brightness", "Contrast", "Saturation", "AE Level",
+    "White Balance", "Effect", "H Mirror", "V Flip", "JPEG Quality",
+    "TL Interval", "Rec Limit", "Flashlight", "Reset Counter",
+    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib"
+  };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
+    uiDrawHeader("SETTINGS", TFT_ORANGE, true);
+    if (settingsEditing) uiDrawHeaderAction("OK", 0x0400);  // dark green
 
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_ORANGE);
-    tft.drawString("SETTINGS", tft.width() / 2, 14);
-    drawTouchBackButton();
+    const int top = settingsScrollTop();
+    for (int v = 0; v < SET_VISIBLE && top + v < SETTINGS_COUNT; v++) {
+      const int i = top + v;
+      const UiRect r = settingsRowRect(v);
+      const bool selected = (i == settingsIndex);
+      const bool editing = selected && settingsEditing;
+      const int cy = r.y + r.h / 2;
 
-    int visibleItems = 7;
-    int itemH = 25;
-    int yStart = 34;
+      if (editing)       tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, TFT_YELLOW);
+      else if (selected) tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, TFT_CYAN);
+      else               tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, 0x2104);
 
-    int scrollTop = 0;
-    if (settingsIndex >= visibleItems) {
-      scrollTop = settingsIndex - visibleItems + 1;
-    }
-
-    for (int v = 0; v < visibleItems && (scrollTop + v) < SETTINGS_COUNT; v++) {
-      int i = scrollTop + v;
-      int y = yStart + v * itemH;
-      bool selected = (i == settingsIndex);
-      bool editing = selected && settingsEditing;
-
-      if (editing) {
-        tft.fillRoundRect(4, y, 312, 22, 4, TFT_YELLOW);
-      } else if (selected) {
-        tft.fillRoundRect(4, y, 312, 22, 4, TFT_CYAN);
-      }
-
+      tft.setFont(&fonts::FreeSansBold12pt7b);
       tft.setTextDatum(middle_left);
-      tft.setTextSize(1);
-      tft.setTextColor((selected || editing) ? TFT_BLACK : TFT_WHITE);
-      tft.drawString(names[i], 10, y + 11);
+      tft.setTextColor(selected ? TFT_BLACK : TFT_WHITE);
+      tft.drawString(names[i], r.x + 12, cy);
 
-      tft.setTextDatum(middle_right);
       char valBuf[16];
-      if (i == 12) {
-        // Reset counters — action-type setting
-        if (editing) {
-          snprintf(valBuf, sizeof(valBuf), "%s", vals[i] ? "YES" : "No");
-        } else {
-          snprintf(valBuf, sizeof(valBuf), "P:%d V:%d", pictureNumber, videoNumber);
-        }
-      } else if (i == 15) {
-        // Reset WiFi — action-type setting (shares the confirm flag with Reset Counter)
-        snprintf(valBuf, sizeof(valBuf), "%s", editing ? (vals[i] ? "YES" : "No") : "Defaults");
-      } else if (i == 16) {
-        // Touch calibration — action row, runs on click
-        snprintf(valBuf, sizeof(valBuf), "%s", "Run");
-      } else if (i == 4) {
-        snprintf(valBuf, sizeof(valBuf), "%s", wbLabels[constrain(vals[i], 0, 4)]);
-      } else if (i == 5) {
-        snprintf(valBuf, sizeof(valBuf), "%s", fxLabels[constrain(vals[i], 0, 6)]);
-      } else if (i == 6 || i == 7 || i == 11) {
-        // Mirror, Flip, Light — on/off toggles
-        snprintf(valBuf, sizeof(valBuf), "%s", vals[i] ? "On" : "Off");
-      } else if (i == 9 || i == 10) {
-        if (i == 10 && vals[i] == 0) {
-          snprintf(valBuf, sizeof(valBuf), "Off");
-        } else if (vals[i] < 60) {
-          snprintf(valBuf, sizeof(valBuf), "%ds", vals[i]);
-        } else {
-          snprintf(valBuf, sizeof(valBuf), "%dm", vals[i] / 60);
-        }
-      } else if (i == 13) {
-        // S-Timer: 0 = Off, else Ns
-        if (vals[i] == 0) snprintf(valBuf, sizeof(valBuf), "Off");
-        else snprintf(valBuf, sizeof(valBuf), "%ds", vals[i]);
-      } else if (i == 14) {
-        // Slideshow interval: always in seconds
-        snprintf(valBuf, sizeof(valBuf), "%ds", vals[i]);
-      } else {
-        snprintf(valBuf, sizeof(valBuf), "%d", vals[i]);
-      }
-      tft.setTextColor((selected || editing) ? TFT_BLACK : TFT_GREEN);
-      tft.drawString(valBuf, 310, y + 11);
-
-      if (editing) {
-        // Touch hint: left third of the row = -, right third = +, middle = OK
+      formatSettingValue(i, editing, valBuf, sizeof(valBuf));
+      if (editing && i != 16) {
+        // - [value] + controls
+        UiRect mn = settingsMinusRect(v), pl = settingsPlusRect(v);
+        uiDrawSmallButton(mn, "-", TFT_BLACK, TFT_YELLOW);
+        uiDrawSmallButton(pl, "+", TFT_BLACK, TFT_YELLOW);
+        tft.setFont(&fonts::FreeSansBold12pt7b);
         tft.setTextDatum(middle_center);
-        tft.setTextSize(2);
-        tft.drawString("-", 140, y + 11);
-        tft.drawString("+", 230, y + 11);
-        tft.setTextSize(1);
+        tft.setTextColor(TFT_BLACK);
+        tft.drawString(valBuf, (mn.x + mn.w + pl.x) / 2, cy);
+      } else {
+        tft.setTextDatum(middle_right);
+        tft.setTextColor(selected ? TFT_BLACK : TFT_GREEN);
+        tft.drawString(valBuf, r.x + r.w - 12, cy);
       }
+      uiResetFont();
     }
 
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    if (scrollTop > 0) {
-      tft.drawString("^", tft.width() / 2, yStart - 6);
-    }
-    if (scrollTop + visibleItems < SETTINGS_COUNT) {
-      tft.drawString("v", tft.width() / 2, yStart + visibleItems * itemH + 2);
-    }
-
-    tft.setTextColor(0x4208);
-    if (settingsEditing) {
-      tft.drawString("Turn: Value  Click: OK  Long: Cancel", tft.width() / 2, 225);
-    } else {
-      tft.drawString("Turn: Browse  Click: Edit  Long: Back", tft.width() / 2, 225);
-    }
-
-    tft.setTextDatum(top_left);
+    uiDrawArrowButton(SET_UP_BTN, true, top > 0);
+    uiDrawArrowButton(SET_DOWN_BTN, false, top + SET_VISIBLE < SETTINGS_COUNT);
     xSemaphoreGive(spiMutex);
   }
 }

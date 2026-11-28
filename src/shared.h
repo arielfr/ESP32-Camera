@@ -195,6 +195,17 @@ static constexpr int    MEDIA_CY = 180;   // vertical centre of the media (play 
 static constexpr UiRect DEL_CANCEL_BTN = { 24, 150, 204, 130 };
 static constexpr UiRect DEL_DELETE_BTN = { 252, 150, 204, 130 };
 
+// Settings: SET_VISIBLE rows with a scroll column on the right. While a row is
+// being edited it shows large - / + buttons and the header gets an OK button.
+static constexpr int SET_VISIBLE = 4, SET_ROW_H = 64, SET_Y0 = UI_HEADER_H + 4;
+inline UiRect settingsRowRect(int v) {           // v = visible slot 0..SET_VISIBLE-1
+  return { 4, (int16_t)(SET_Y0 + v * SET_ROW_H), 392, SET_ROW_H - 4 };
+}
+inline UiRect settingsMinusRect(int v) { UiRect r = settingsRowRect(v); return { 184, (int16_t)(r.y + 4), 60, (int16_t)(r.h - 8) }; }
+inline UiRect settingsPlusRect(int v)  { UiRect r = settingsRowRect(v); return { 328, (int16_t)(r.y + 4), 60, (int16_t)(r.h - 8) }; }
+static constexpr UiRect SET_UP_BTN   = { 404, 60, 72, 124 };
+static constexpr UiRect SET_DOWN_BTN = { 404, 192, 72, 124 };
+
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
 #define SETTINGS_COUNT  17
@@ -370,6 +381,9 @@ void applyLayoutForState(AppState s);    // applyUiLayout() for that screen, if 
 inline int vfOriginX() { return uiFullScreen.load() ? VF_IMG_X : 0; }
 inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }
 
+// First settings index shown (the selection is kept visible). Shared by drawing and touch.
+inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsIndex - SET_VISIBLE + 1 : 0; }
+
 // ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
 void uiResetFont();
 void uiDrawHeader(const char *title, uint16_t color, bool backButton);
@@ -378,6 +392,8 @@ void uiDrawHeaderAction(const char *label, uint16_t color);  // UI_ACTION_BTN
 void uiDrawPageButton(const UiRect &r, bool next, bool enabled);
 void uiDrawSideArrow(int cx, int cy, bool right);           // prev/next hint over media
 void uiDrawInfoLine(const char *text, int cy);              // small grey centred text
+void uiDrawArrowButton(const UiRect &r, bool up, bool enabled);
+void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t fg);
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every
@@ -386,7 +402,6 @@ extern std::atomic<bool> touchShutterDown;  // finger held as a virtual shutter
 void initTouch();                           // loads calibration, starts taskTouch
 int  translateTouch(const InputEvent &ev, InputEvent *out, int maxOut);  // taskInput only
 void runTouchCalibration();                 // blocking, called from taskInput
-void drawTouchBackButton();                 // caller holds spiMutex
 
 // ================= FUNCTION PROTOTYPES — gallery.cpp =================
 void scanGalleryFiles(bool videosOnly);

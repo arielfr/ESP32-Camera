@@ -251,7 +251,8 @@ bool isFullScreenState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING ||
          s == STATE_MENU_MAIN ||
          s == STATE_GALLERY_TYPE || s == STATE_GALLERY_PHOTOS || s == STATE_GALLERY_VIDEOS ||
-         s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW || s == STATE_DELETE_CONFIRM;
+         s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW || s == STATE_DELETE_CONFIRM ||
+         s == STATE_SETTINGS;
 }
 
 void applyLayoutForState(AppState s) {
@@ -825,25 +826,21 @@ static void handleNavEvent(const InputEvent &ev) {
               settingsEditing = false;
               resetCounterConfirm = 0;
               if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+                // Full-screen notice (the Settings screen is on the 480x320 layout)
                 tft.fillScreen(TFT_BLACK);
+                uiDrawHeader("COUNTERS RESET", TFT_GREEN, false);
                 tft.setTextDatum(middle_center);
-                tft.setTextSize(2);
-                tft.setTextColor(TFT_GREEN);
-                tft.drawString("Counters Reset!", tft.width() / 2, 40);
-                tft.setTextSize(1);
-                tft.setTextColor(TFT_YELLOW);
-                tft.drawString("P:0  V:0", tft.width() / 2, 70);
-                tft.setTextSize(2);
+                tft.setFont(&fonts::FreeSansBold18pt7b);
                 tft.setTextColor(TFT_RED);
-                tft.drawString("!! WARNING !!", tft.width() / 2, 110);
-                tft.setTextSize(1);
+                tft.drawString("WARNING", SCREEN_W / 2, 100);
+                tft.setFont(&fonts::FreeSans12pt7b);
                 tft.setTextColor(TFT_WHITE);
-                tft.drawString("Gallery will show wrong", tft.width() / 2, 140);
-                tft.drawString("files after counter reset.", tft.width() / 2, 155);
+                tft.drawString("Photos and videos now start again at 0,", SCREEN_W / 2, 150);
+                tft.drawString("so the gallery order will be wrong.", SCREEN_W / 2, 178);
                 tft.setTextColor(TFT_CYAN);
-                tft.drawString("Backup your photos/videos", tft.width() / 2, 180);
-                tft.drawString("via WiFi, then delete them", tft.width() / 2, 195);
-                tft.drawString("from SD card.", tft.width() / 2, 210);
+                tft.drawString("Back up your files via WiFi,", SCREEN_W / 2, 226);
+                tft.drawString("then delete them from the SD card.", SCREEN_W / 2, 254);
+                uiResetFont();
                 tft.setTextDatum(top_left);
                 xSemaphoreGive(spiMutex);
               }

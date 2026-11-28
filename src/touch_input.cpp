@@ -210,21 +210,6 @@ void initTouch() {
   Serial.printf("[TOUCH] XPT2046 polling started (T_CS=GPIO %d).\n", TOUCH_CS);
 }
 
-// ================= BACK BUTTON =================
-// Top-left "<" button on menu screens. Its tap zone (x < 48, y < 30) is handled
-// in translateTouch; drawing it is only a visual hint. Caller holds spiMutex.
-void drawTouchBackButton() {
-  textdatum_t oldDatum = tft.getTextDatum();
-  float oldSize = tft.getTextSizeX();
-  tft.drawRoundRect(4, 4, 40, 22, 4, 0x7BEF);
-  tft.setTextDatum(middle_center);
-  tft.setTextSize(2);
-  tft.setTextColor(TFT_WHITE);
-  tft.drawString("<", 24, 15);
-  tft.setTextDatum(oldDatum);
-  tft.setTextSize(oldSize);
-}
-
 // ================= GESTURE -> ENCODER EVENTS =================
 // Called from taskInput only (it owns the menu state), so it may update the
 // selection variables directly before emitting the equivalent encoder event.
@@ -342,34 +327,33 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
       break;
 
     case STATE_SETTINGS: {
+      // Geometry: settingsRowRect & co. in shared.h (same as drawSettingsMenu)
+      const int top = settingsScrollTop();
       if (back) { emit(INPUT_ENC_LONG); break; }  // browse: save & exit; edit: cancel
-      // Same list geometry as drawSettingsMenu(): 7 rows of 25 px from y=34
-      const int visible = 7, itemH = 25, yStart = 34;
-      int scrollTop = (settingsIndex >= visible) ? settingsIndex - visible + 1 : 0;
 
       if (!settingsEditing) {
-        if (swipe == SWIPE_UP)   { emit(INPUT_ENC_CW);  emit(INPUT_ENC_CW);  emit(INPUT_ENC_CW);  break; }
-        if (swipe == SWIPE_DOWN) { emit(INPUT_ENC_CCW); emit(INPUT_ENC_CCW); emit(INPUT_ENC_CCW); break; }
-        if (!tap) break;
-        if (y >= yStart && y < yStart + visible * itemH) {
-          int i = scrollTop + (y - yStart) / itemH;
-          if (i < SETTINGS_COUNT) {
-            settingsIndex = i;
+        // Scroll a page: up/down buttons or a vertical swipe
+        bool pageDown = (swipe == SWIPE_UP)   || (tap && SET_DOWN_BTN.contains(x, y));
+        bool pageUp   = (swipe == SWIPE_DOWN) || (tap && SET_UP_BTN.contains(x, y));
+        if (pageDown || pageUp) {
+          for (int k = 0; k < SET_VISIBLE; k++) emit(pageDown ? INPUT_ENC_CW : INPUT_ENC_CCW);
+          break;
+        }
+        for (int v = 0; v < SET_VISIBLE && top + v < SETTINGS_COUNT; v++) {
+          if (tap && settingsRowRect(v).contains(x, y)) {
+            settingsIndex = top + v;
             emit(INPUT_ENC_CLICK);  // enter edit (or run an action row)
+            break;
           }
-        } else if (y >= yStart + visible * itemH) {
-          emit(INPUT_ENC_CW);       // below the list: scroll down
-        } else if (x >= 48) {
-          emit(INPUT_ENC_CCW);      // above the list: scroll up
         }
       } else {
-        // Editing row: left third = -, right third = +, middle = OK
-        int rowY = yStart + (settingsIndex - scrollTop) * itemH;
-        if (inRect(0, rowY, UI_W, itemH)) {
-          if (x < UI_W / 3)           emit(INPUT_ENC_CCW);
-          else if (x >= 2 * UI_W / 3) emit(INPUT_ENC_CW);
-          else                        emit(INPUT_ENC_CLICK);
-        }
+        const int v = settingsIndex - top;
+        if (tap && UI_ACTION_HIT.contains(x, y))       emit(INPUT_ENC_CLICK);  // OK
+        else if (tap && settingsMinusRect(v).contains(x, y)) emit(INPUT_ENC_CCW);
+        else if (tap && settingsPlusRect(v).contains(x, y))  emit(INPUT_ENC_CW);
+        else if (tap && settingsRowRect(v).contains(x, y))   emit(INPUT_ENC_CLICK);  // tap the name = OK
+        else if (swipe == SWIPE_RIGHT) emit(INPUT_ENC_CW);
+        else if (swipe == SWIPE_LEFT)  emit(INPUT_ENC_CCW);
       }
       break;
     }
