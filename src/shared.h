@@ -147,6 +147,27 @@
 #define VF_MENU_H       68
 #define VF_MENU_HIT_Y0  232                          // MENU tap zone down to the bottom edge
 
+// ================= 480x320 SCREEN LAYOUTS =================
+// Rectangles shared by drawing and touch hit-testing (ui_widgets.cpp, touch_input.cpp).
+// Touch targets are finger-sized: at least ~60 px (~10 mm) in the short side.
+struct UiRect {
+  int16_t x, y, w, h;
+  bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+#define UI_HEADER_H     56                                 // title bar with back button
+static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
+static constexpr UiRect UI_BACK_HIT = { 0, 0, 110, 60 };   // its (larger) tap zone
+
+// Main menu: 3x2 tiles below the header
+static constexpr int MENU_TILE_W = 148, MENU_TILE_H = 120, MENU_TILE_GAP = 8;
+static constexpr int MENU_TILE_X0 = (SCREEN_W - 3 * MENU_TILE_W - 2 * MENU_TILE_GAP) / 2;
+static constexpr int MENU_TILE_Y0 = UI_HEADER_H + 6;
+inline UiRect menuTileRect(int i) {
+  return { (int16_t)(MENU_TILE_X0 + (i % 3) * (MENU_TILE_W + MENU_TILE_GAP)),
+           (int16_t)(MENU_TILE_Y0 + (i / 3) * (MENU_TILE_H + MENU_TILE_GAP)),
+           MENU_TILE_W, MENU_TILE_H };
+}
+
 // ================= MENU =================
 #define MENU_MAIN_ITEMS 6
 #define SETTINGS_COUNT  17
@@ -321,6 +342,11 @@ void applyLayoutForState(AppState s);    // applyUiLayout() for that screen, if 
 // Origin of the camera preview in the active coordinate system (for overlays).
 inline int vfOriginX() { return uiFullScreen.load() ? VF_IMG_X : 0; }
 inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }
+
+// ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
+void uiResetFont();
+void uiDrawHeader(const char *title, uint16_t color, bool backButton);
+void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every

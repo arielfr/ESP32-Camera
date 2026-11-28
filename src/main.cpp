@@ -242,8 +242,14 @@ static bool vfPanelRec = false;                // recording state the column was
 
 // Screens drawn on the whole 480x320 panel. The rest still use the centred
 // UI_W x UI_H window; add each screen here once its layout uses SCREEN_W/H.
-bool isFullScreenState(AppState s) {
+// Camera screens: preview + button column (a subset of the full-screen states).
+static bool isCameraState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
+}
+
+bool isFullScreenState(AppState s) {
+  return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING ||
+         s == STATE_MENU_MAIN;
 }
 
 void applyLayoutForState(AppState s) {
@@ -338,13 +344,19 @@ void showTFTMessage(const char *msg, uint16_t color, int durationMs) {
   if (pauseDisplay) appState = STATE_PHOTO;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    // Centred on the camera preview (which is offset on the full-screen layout)
-    const int ox = vfOriginX(), oy = vfOriginY();
-    tft.fillRect(ox, oy + 80, UI_W, 60, TFT_BLACK);
+    // Centred on the camera preview on camera screens, on the active area otherwise
+    int cx, cy;
+    if (saved == STATE_IDLE || saved == STATE_RECORDING) {
+      cx = vfOriginX() + UI_W / 2;  cy = vfOriginY() + UI_H / 2;
+    } else {
+      cx = tft.width() / 2;         cy = tft.height() / 2;
+    }
+    tft.fillRoundRect(cx - 140, cy - 30, 280, 60, 10, TFT_BLACK);
+    tft.drawRoundRect(cx - 140, cy - 30, 280, 60, 10, color);
     tft.setTextDatum(middle_center);
     tft.setTextSize(2);
     tft.setTextColor(color);
-    tft.drawString(msg, ox + UI_W / 2, oy + 110);
+    tft.drawString(msg, cx, cy);
     tft.setTextDatum(top_left);
     xSemaphoreGive(spiMutex);
   }
@@ -1470,7 +1482,15 @@ static void taskDisplay(void *pvParameters) {
 
     // Redesigned screens use the whole panel, the rest the 320x240 window.
     // Switching here, before anything is drawn, keeps every screen consistent.
-    applyLayoutForState(appState);
+    AppState curState = appState;
+    applyLayoutForState(curState);
+
+    // Coming back to the camera from another screen: whoever left that screen
+    // cleared the panel, and with no layout switch nothing else would redraw
+    // the button column.
+    static AppState lastLoopState = STATE_IDLE;
+    if (isCameraState(curState) && !isCameraState(lastLoopState)) vfPanelDirty = true;
+    lastLoopState = curState;
 
     // Don't render during photo/stopping/wifi — let notifications stay on screen
     if (appState == STATE_PHOTO || appState == STATE_STOPPING || appState == STATE_WIFI_MODE) {

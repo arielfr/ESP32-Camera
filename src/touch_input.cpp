@@ -254,7 +254,8 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
   auto inRect = [&](int rx, int ry, int rw, int rh) {
     return tap && x >= rx && x < rx + rw && y >= ry && y < ry + rh;
   };
-  const bool back = inRect(0, 0, 48, 30);
+  // Back button: big header button on redesigned screens, small one in the legacy window
+  const bool back = uiFullScreen.load() ? (tap && UI_BACK_HIT.contains(x, y)) : inRect(0, 0, 48, 30);
 
   switch (appState) {
     case STATE_IDLE:
@@ -265,12 +266,8 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
 
     case STATE_MENU_MAIN: {
       if (back) { emit(INPUT_ENC_LONG); break; }
-      // Same 3x2 grid as drawMenuMain()
-      const int cellW = 96, cellH = 80, gapX = 6, gapY = 8, marginX = 7, gridY = 34;
       for (int i = 0; i < MENU_MAIN_ITEMS; i++) {
-        int cx = marginX + (i % 3) * (cellW + gapX);
-        int cy = gridY + (i / 3) * (cellH + gapY);
-        if (inRect(cx, cy, cellW, cellH)) {
+        if (tap && menuTileRect(i).contains(x, y)) {
           menuMainSelection = i;
           emit(INPUT_ENC_CLICK);
           break;
