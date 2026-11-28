@@ -1251,21 +1251,30 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
-    // ── Camera watchdog: periodic soft-reset to prevent AEC/AGC drift ──
+    // ── Camera watchdog: periodic re-anchor to prevent AEC/AGC drift ──
     // After long operation in low-light, the OV2640 gain algorithm can drift,
-    // causing a greenish/overexposed viewfinder. A silent reinit every 30 s
-    // in IDLE mode keeps the sensor anchored without any user-visible impact.
+    // causing a greenish/overexposed viewfinder. Every 30 s in IDLE the sensor
+    // settings and the AEC/AGC/AWB loops are re-applied over SCCB (a few ms).
+    // This used to be a full camera re-init, which froze the preview ~0.4 s
+    // every 30 s. If the drift comes back, restore initCamera() here.
     // Not applied during recording, photo capture, timelapse, or menu states.
     if (appState == STATE_IDLE) {
       unsigned long now = millis();
       if (camWdgLastReset == 0) {
         camWdgLastReset = now;                            // arm timer on first IDLE frame
       } else if (now - camWdgLastReset >= 30000UL) {
-        Serial.println("[CAM] Watchdog: soft-reset to prevent AEC/AGC drift");
         camWdgLastReset = now;
-        initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
-        vTaskDelay(pdMS_TO_TICKS(100));
-        continue;                                         // skip this frame's fb_get
+        sensor_t *s = esp_camera_sensor_get();
+        if (s) {
+          applySettings(s);
+          // Restart the auto loops from a clean state (off -> on)
+          s->set_exposure_ctrl(s, 0); s->set_exposure_ctrl(s, 1);
+          s->set_gain_ctrl(s, 0);     s->set_gain_ctrl(s, 1);
+          s->set_whitebal(s, 0);      s->set_whitebal(s, 1);
+          s->set_awb_gain(s, 1);
+          s->set_aec2(s, 1);
+          s->set_gainceiling(s, GAINCEILING_2X);          // as initCamera() for RGB565
+        }
       }
     } else {
       camWdgLastReset = 0;  // recording/photo/stopping — re-arm after returning to IDLE
@@ -1836,13 +1845,18 @@ static void savePhotoHighRes() {
 
   Serial.println("--- Returning to Idle Mode ---");
 
-  // Keep notification visible for 1 second (STATE_PHOTO blocks taskDisplay)
-  vTaskDelay(pdMS_TO_TICKS(1000));
-
   // LED off — flashlight is only active during capture/recording
   digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
+  // Re-init the viewfinder camera while the result banner is on screen (STATE_PHOTO
+  // keeps taskDisplay from drawing over it), and keep the banner up for at least
+  // PHOTO_BANNER_MS in total. Before, a fixed 1 s wait came first and the re-init
+  // after it, so the viewfinder came back ~0.5 s later than needed.
+  const uint32_t bannerShown = millis();
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+  const uint32_t PHOTO_BANNER_MS = 800;
+  uint32_t elapsed = millis() - bannerShown;
+  if (elapsed < PHOTO_BANNER_MS) vTaskDelay(pdMS_TO_TICKS(PHOTO_BANNER_MS - elapsed));
   appState = STATE_IDLE;
 }
 

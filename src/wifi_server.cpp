@@ -233,6 +233,9 @@ load();
 </html>
 )rawliteral";
 
+// Largest photo /api/preview loads into PSRAM (HD photos are ~30-60 KB).
+static const size_t PREVIEW_MAX_BYTES = 512 * 1024;
+
 // ================= WIFI CREDENTIALS (NVS) =================
 // Namespace "wifi", keys "ssid" and "pass". Missing keys fall back to the
 // WIFI_DEFAULT_* values; an empty password means an open network.
@@ -534,32 +537,42 @@ void startWiFiMode() {
       response->addHeader("Cache-Control", "max-age=300");
       request->send(response);
     } else {
-      // JPEG photo: stream directly from file
-      auto fp = std::make_shared<File>();
-      bool opened = false;
+      // JPEG photo: read the whole file under one spiMutex take, then serve it
+      // from PSRAM. Streaming took the shared SPI bus once per TCP chunk (~1.4 KB,
+      // 30-40 times per photo), competing with the camera and display.
+      size_t fileLen = 0;
+      uint8_t *photoBuf = nullptr;
+      bool found = false;
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-        *fp = SD.open(filename, FILE_READ);
-        opened = (bool)*fp;
+        File f = SD.open(filename, FILE_READ);
+        if (f) {
+          found = true;
+          fileLen = f.size();
+          if (fileLen > 0 && fileLen <= PREVIEW_MAX_BYTES) {
+            photoBuf = (uint8_t*)ps_malloc(fileLen);
+            if (photoBuf && f.read(photoBuf, fileLen) != fileLen) { free(photoBuf); photoBuf = nullptr; }
+          }
+          f.close();
+        }
         xSemaphoreGive(spiMutex);
       }
-      if (!opened) {
+      if (!found) {
         request->send(404, "text/plain", "Not found");
         return;
       }
-
-      AsyncWebServerResponse *response = request->beginChunkedResponse(
-        "image/jpeg",
-        [fp](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
-          if (!*fp) return 0;
-          size_t bytesRead = 0;
-          if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-            bytesRead = fp->read(buffer, maxLen);
-            if (bytesRead == 0) {
-              fp->close();
-            }
-            xSemaphoreGive(spiMutex);
-          }
-          return bytesRead;
+      if (!photoBuf) {
+        request->send(500, "text/plain", "Photo too large or out of memory");
+        return;
+      }
+      auto bufPtr = std::shared_ptr<uint8_t>(photoBuf, free);
+      AsyncWebServerResponse *response = request->beginResponse(
+        "image/jpeg", fileLen,
+        [bufPtr, fileLen](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+          if (index >= fileLen) return 0;
+          size_t n = fileLen - index;
+          if (n > maxLen) n = maxLen;
+          memcpy(buffer, bufPtr.get() + index, n);
+          return n;
         }
       );
       // Cache thumbnails in browser for 5 min — avoid re-downloading on page reload
