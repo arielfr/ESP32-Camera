@@ -892,7 +892,6 @@ static void handleNavEvent(const InputEvent &ev) {
           case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
           case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
           case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
-          case SET_ID_VIDEO_Q: val = &camSettings.video_quality; break;
           case 9: val = &camSettings.timelapse_interval; break;
           case 10: val = &camSettings.rec_max_seconds;  break;
           case 11: val = &camSettings.flashlight_on; lo = 0; hi = 1; break;
@@ -902,16 +901,12 @@ static void handleNavEvent(const InputEvent &ev) {
         if (val) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
             bool cw = (ev.type == INPUT_ENC_CW);
-            if (sid == SET_ID_PHOTO_Q || sid == SET_ID_VIDEO_Q) {
-              // JPEG quality presets (lower = better). Video stops at 8: below
-              // that HVGA frames get big enough to slow recording further.
-              static const int pq[] = {4, 6, 8, 10, 12, 15, 20, 30, 40, 63};
-              static const int vq[] = {8, 10, 12, 15, 20, 25, 30, 40};
-              const int *p = (sid == SET_ID_PHOTO_Q) ? pq : vq;
-              int n = (sid == SET_ID_PHOTO_Q) ? 10 : 8, ci = n - 1;
-              for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } }
-              if (cw && ci < n-1) *val = p[ci+1];
-              else if (!cw && ci > 0) *val = p[ci-1];
+            if (sid == SET_ID_PHOTO_Q) {
+              // Photo Quality levels, worst to best: + = better quality
+              int li = photoQualityLevel(*val);
+              if (cw && li < PHOTO_QUALITY_COUNT - 1) li++;
+              else if (!cw && li > 0) li--;
+              *val = PHOTO_QUALITY_LEVELS[li];
             } else if (sid == 9) {
               // Timelapse interval: step through presets
               static const int p[] = {5,10,15,30,60,120,300,600};
@@ -1293,7 +1288,7 @@ static void taskCapture(void *pvParameters) {
     if ((bits & EVT_START_RECORDING) && appState == STATE_IDLE) {
       xEventGroupClearBits(appEvents, EVT_START_RECORDING | EVT_STOP_RECORDING | EVT_SD_STOP);
 
-      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, camSettings.video_quality);  // Settings > Video Quality
+      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, VIDEO_JPEG_QUALITY);
 
       bool started = false;
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -1435,8 +1430,26 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
-    // Copy frame for recorder (if recording)
+    // Copy frame for recorder (if recording), paced to exactly TARGET_FPS.
+    // The AVI header declares TARGET_FPS and every frame carries 1/TARGET_FPS s of
+    // audio, so recording faster (the camera can now exceed it) would play back in
+    // slow motion with silence padding, and slower would drop audio. A fixed
+    // schedule (not "100 ms since the last one") keeps the average exact.
+    static uint32_t nextRecFrameMs = 0;
+    bool recThisFrame = false;
     if (appState == STATE_RECORDING && fb->format == PIXFORMAT_JPEG) {
+      const uint32_t now = millis(), period = 1000 / TARGET_FPS;
+      if (nextRecFrameMs == 0 || (int32_t)(now - nextRecFrameMs) > (int32_t)(2 * period)) {
+        nextRecFrameMs = now;                    // start, or fell far behind: resync
+      }
+      if ((int32_t)(now - nextRecFrameMs) >= 0) {
+        recThisFrame = true;
+        nextRecFrameMs += period;
+      }
+    } else {
+      nextRecFrameMs = 0;
+    }
+    if (recThisFrame) {
       if (xSemaphoreTake(recPoolFree, 0) == pdTRUE) {
         int idx = recPoolWriteIdx;
         recPoolWriteIdx = (recPoolWriteIdx + 1) % REC_POOL_SIZE;

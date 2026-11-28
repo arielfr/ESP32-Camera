@@ -71,14 +71,30 @@
 #define VIDEO_RESOLUTION  FRAMESIZE_HVGA
 #define IDLE_MODE         PIXFORMAT_RGB565
 #define IDLE_RESOLUTION   FRAMESIZE_QVGA
-// JPEG quality: lower number = better quality, bigger files. Photos and video use
-// the "Photo Quality" / "Video Quality" settings (defaults below).
-#define PHOTO_JPEG_QUALITY_DEFAULT 12
-#define VIDEO_JPEG_QUALITY_DEFAULT 12
+// JPEG quality: lower number = better quality, bigger files.
+// Photos: Settings > Photo Quality, one of PHOTO_QUALITY_LEVELS (default: Best).
+// Video: fixed. Measured at HVGA, a lower-quality setting barely helped the frame
+// rate; the recording preview was the real limit (see REC_PREVIEW_EVERY).
+#define PHOTO_JPEG_QUALITY_DEFAULT 4
+#define VIDEO_JPEG_QUALITY         12
+// Photo Quality choices, worst to best (the "+" button moves right).
+// Measured HD photo sizes: 12 ~30 KB, 8 ~37 KB, 4 ~59 KB; same save time.
+static constexpr int  PHOTO_QUALITY_LEVELS[] = { 12, 8, 4 };
+static constexpr int  PHOTO_QUALITY_COUNT    = 3;
+static constexpr const char *PHOTO_QUALITY_NAMES[] = { "Normal", "High", "Best" };
+// Index of the level closest to a stored value (older firmware allowed 4..63).
+inline int photoQualityLevel(int q) {
+  int best = 0;
+  for (int i = 1; i < PHOTO_QUALITY_COUNT; i++)
+    if (abs(PHOTO_QUALITY_LEVELS[i] - q) < abs(PHOTO_QUALITY_LEVELS[best] - q)) best = i;
+  return best;
+}
 #define IDLE_JPEG_QUALITY 0
 // While recording, draw the preview for 1 of every N frames (1 = every frame).
+// 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
+// 2 -> ~9 FPS at quality 12).
 #ifndef REC_PREVIEW_EVERY
-#define REC_PREVIEW_EVERY 2
+#define REC_PREVIEW_EVERY 3
 #endif
 
 // ================= FIRMWARE VERSION =================
@@ -226,15 +242,14 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_COUNT  18
+#define SETTINGS_COUNT  17
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
 #define SET_ID_PHOTO_Q   8
-#define SET_ID_VIDEO_Q   17
 #define SET_ID_TOUCH_CAL 16
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, SET_ID_VIDEO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
 };
 inline int settingId(int row) { return SETTINGS_ORDER[row]; }
 inline int settingRow(int id) {
@@ -303,8 +318,7 @@ struct CameraSettings {
   int special_effect;      // 0=None 1=Neg 2=Gray 3=Red 4=Green 5=Blue 6=Sepia
   int hmirror;             // 0/1      (default: 1)
   int vflip;               // 0/1      (default: 0)
-  int jpeg_quality;        // photos (HD + timelapse): 4=best..63=worst (default: 12)
-  int video_quality;       // video frames (HVGA): 8=best..40=worst (default: 12)
+  int jpeg_quality;        // photos (HD + timelapse): one of PHOTO_QUALITY_LEVELS (default 4 = Best)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
   int flashlight_on;       // 0=off, 1=on (default: 0) — GPIO4 LED output
