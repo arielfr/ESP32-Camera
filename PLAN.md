@@ -110,7 +110,7 @@ Primero solo la pantalla; el touch va en el punto 8.
 - [x] Bug del STOP al grabar: el touch (driver SPI de LovyanGFX) dejaba el bus mal configurado y la SD fallaba; ahora se lee con el driver SPI de Arduino, con prioridad 5 y espera de 40 ms por el bus.
 - [x] Settings **Photo Quality** (ex JPEG Quality, ahora aplica a todas las fotos; antes las fotos normales usaban 12 fijo) y **Video Quality** (nuevo, NVS `vidq`). Fotos HD medidas: q4 59 KB, q8 37 KB, q12 30 KB; captura 1,4 s (reinicio de la cámara + exposición) y escritura en SD ~0,15 s en todos los casos.
 - [x] STOP al grabar: un toque se medía ~0,6 s más largo (el touch lee ~5 veces/s con el bus ocupado) y contaba como pulsación larga. Ahora cualquier pulsación que empieza durante la grabación la corta.
-- [ ] Investigar los **~5 FPS de grabación**. Medido: q8 4,6 / q12 5,0 / q20 5,3 / q30 5,5 FPS con frames de 9,4 a 5,3 KB, así que el peso del frame no es el límite. El bus SPI compartido con el ILI9488 parece el límite. Próxima prueba: dibujar el preview de grabación 1 de cada 2-3 frames; otra opción, subir la frecuencia de la SD.
+- [x] **FPS de grabación (2026-11-28):** el límite era el preview, que ocupaba el bus SPI que necesita la SD. Dibujándolo 1 de cada 2 frames (`REC_PREVIEW_EVERY`): q12 5,0 → **9,0 FPS**, q30 5,5 → **10,4 FPS** (el techo es `TARGET_FPS` = 10). El peso del frame casi no influía (q8 4,6 / q30 5,5 FPS antes del cambio). Opcional: probar 1 de cada 3.
 - [ ] Hubo **un reinicio inesperado** en modo WiFi (no se repitió). Ahora el arranque loguea `[BOOT] Reset reason`; si vuelve a pasar, ver si fue brownout.
 
 ## 2. Versiones (`platformio.ini`)

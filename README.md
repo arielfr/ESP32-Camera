@@ -246,7 +246,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 - **Long press** in edit mode cancels the change
 - **Long press** in browse mode returns to the main menu
 - Available settings: Brightness, Contrast, Saturation, AE Level, White Balance, Effect, H Mirror, V Flip, Photo Quality, Video Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Self Timer, Slide Interval, Reset WiFi, Touch Calib (ILI9488 only)
-- **Photo Quality / Video Quality:** JPEG compression, lower number = better quality and bigger files (shown as Max / High / Good / Med / Low). Photo Quality applies to every photo (shutter and timelapse); measured HD photo sizes: 4 → ~59 KB, 8 → ~37 KB, 12 → ~30 KB, all saved in ~0.15 s. Video Quality barely changes the recording frame rate (8 → 4.6 FPS, 30 → 5.5 FPS), so 12 is a good default.
+- **Photo Quality / Video Quality:** JPEG compression, lower number = better quality and bigger files (shown as Max / High / Good / Med / Low). Photo Quality applies to every photo (shutter and timelapse); measured HD photo sizes: 4 → ~59 KB, 8 → ~37 KB, 12 → ~30 KB, all saved in ~0.15 s. Recording reaches ~9 FPS at Video Quality 12 and ~10 FPS (the capture target) at 30; the preview while recording shows every second frame so the SD card gets the shared SPI bus.
 - **Reset Counter:** Resets the photo and video file counters in NVS to 0. Uses a two-step confirm (No / YES) to prevent accidental resets. After confirming, a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera will skip over existing filenames automatically, but gallery display will be out of order until the SD is clean)
 
 ### Slideshow Mode

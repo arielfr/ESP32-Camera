@@ -76,6 +76,10 @@
 #define PHOTO_JPEG_QUALITY_DEFAULT 12
 #define VIDEO_JPEG_QUALITY_DEFAULT 12
 #define IDLE_JPEG_QUALITY 0
+// While recording, draw the preview for 1 of every N frames (1 = every frame).
+#ifndef REC_PREVIEW_EVERY
+#define REC_PREVIEW_EVERY 2
+#endif
 
 // ================= FIRMWARE VERSION =================
 #define FIRMWARE_VERSION "v1.8"

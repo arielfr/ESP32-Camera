@@ -1564,7 +1564,13 @@ static void taskDisplay(void *pvParameters) {
         // Recording frames are 480x320 JPEGs. 1/2 scale (240x160) uses the
         // decoder's native downscaling, so it stays cheap; anything between 1/2
         // and 1 needs a full decode and more SPI time, which the SD writer needs.
-        tft.drawJpg(dispBuf[rs], dispLen[rs], ox + (UI_W - 240) / 2, oy + (UI_H - 160) / 2, 240, 160, 0, 0, 0.5f);
+        // Only every REC_PREVIEW_EVERY-th frame is drawn: decoding and pushing the
+        // preview holds the shared SPI bus the SD writer needs (experiment to see
+        // whether the recording frame rate goes up). FPS still counts every frame.
+        static uint32_t recPreviewCount = 0;
+        if ((recPreviewCount++ % REC_PREVIEW_EVERY) == 0) {
+          tft.drawJpg(dispBuf[rs], dispLen[rs], ox + (UI_W - 240) / 2, oy + (UI_H - 160) / 2, 240, 160, 0, 0, 0.5f);
+        }
 
         // REC dot + elapsed time in the button column; 4 Hz is enough for the
         // blink and the seconds, and keeps SPI time for the preview.
