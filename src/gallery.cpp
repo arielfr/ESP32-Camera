@@ -50,31 +50,19 @@ void scanGalleryFiles(bool videosOnly) {
   galleryFileCount = count;
 
   // Sort descending by embedded number (newest/highest first).
-  // Filenames follow patterns like /hd_pic_42.jpg, /vid_7.avi.
-  // Extract trailing number for numeric comparison so pic_10 > pic_9.
+  // Filenames follow patterns like /hd_pic_42.jpg, /vid_7.avi; the trailing
+  // number is compared numerically so pic_10 > pic_9. qsort (O(n log n)): the
+  // old insertion sort hit its worst case, because FAT lists files oldest first.
   if (galleryFileCount > 1) {
-    // Simple insertion sort — gallery sizes are small (hundreds of files)
-    for (int i = 1; i < galleryFileCount; i++) {
-      char *key = galleryFiles[i];
-      // Extract number from key
-      const char *p = key + strlen(key) - 1;
-      while (p > key && *p != '_') p--;
-      int keyNum = (p > key) ? atoi(p + 1) : 0;
-
-      int j = i - 1;
-      while (j >= 0) {
-        const char *q = galleryFiles[j] + strlen(galleryFiles[j]) - 1;
-        while (q > galleryFiles[j] && *q != '_') q--;
-        int jNum = (q > galleryFiles[j]) ? atoi(q + 1) : 0;
-        if (jNum < keyNum) {
-          galleryFiles[j + 1] = galleryFiles[j];
-          j--;
-        } else {
-          break;
-        }
-      }
-      galleryFiles[j + 1] = key;
-    }
+    qsort(galleryFiles, galleryFileCount, sizeof(char*), [](const void *a, const void *b) {
+      auto num = [](const char *s) {
+        const char *p = s + strlen(s) - 1;
+        while (p > s && *p != '_') p--;
+        return (p > s) ? atoi(p + 1) : 0;
+      };
+      int na = num(*(const char* const*)a), nb = num(*(const char* const*)b);
+      return (na < nb) - (na > nb);   // descending
+    });
   }
 
   galleryIndex = 0;

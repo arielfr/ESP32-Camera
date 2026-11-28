@@ -97,9 +97,9 @@ void setup() {
   Serial.begin(115200);
 #if DEBUG_BOOT_DELAY
   delay(8000);  // Long delay for Serial Monitor attachment during debugging
-#else
-  delay(1000);
 #endif
+  // No fixed delay otherwise: it only waited for a serial monitor and cost 1 s of
+  // boot. (USB serial output before the host reconnects may be lost.)
 
   // Why did we (re)boot? Brownouts (e.g. WiFi TX peaks on a weak 3.3 V rail) and
   // panics otherwise leave no trace once USB serial reconnects.
@@ -141,7 +141,6 @@ void setup() {
   recPoolFree = xSemaphoreCreateCounting(REC_POOL_SIZE, REC_POOL_SIZE);
 
   SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, SD_CS_PIN);
-  delay(100);
 
   tft.initDisplay();   // init + rotation + clear (see display_config.h)
   Serial.printf("[TFT] Display: %s (%dx%d panel, drawing %dx%d)\n",
@@ -188,8 +187,6 @@ void setup() {
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
 
   allocateBuffers();
-
-  delay(2000);
 
   // Task: SD Card Monitor (Core 0, Priority 1)
   xTaskCreatePinnedToCore(taskSDMonitor, "SD_Mon", 4096, NULL, 1, NULL, 0);
@@ -1475,6 +1472,20 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
+    // Auto-stop before the AVI index tables fill up (MAX_AVI_FRAMES frames, ~15 min
+    // at TARGET_FPS): past that point frames are not indexed and players cannot
+    // seek. A small margin covers the frames still queued for the recorder.
+    if (appState == STATE_RECORDING &&
+        (avi_total_frames >= MAX_AVI_FRAMES - REC_POOL_SIZE - 2 ||
+         avi_total_chunks >= MAX_AVI_CHUNKS - 2 * (REC_POOL_SIZE + 2))) {
+      static uint32_t lastLimitLog = 0;
+      if (millis() - lastLimitLog > 1000) {
+        lastLimitLog = millis();
+        Serial.printf("[REC] AVI index full (%d frames), auto-stopping.\n", avi_total_frames);
+      }
+      xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
+    }
+
     vTaskDelay(1);
   }
 }
@@ -1722,10 +1733,11 @@ static void savePhotoHighRes() {
 
   // warm up
   camera_fb_t *fb = NULL;
+  // fb_get blocks until the next frame, so no extra sleep: the 15 frames are
+  // the exposure warm-up, a delay between them only added ~300 ms.
   for (int i = 0; i < 15; i++) {
     fb = esp_camera_fb_get();
     if (fb) esp_camera_fb_return(fb);
-    vTaskDelay(20);
   }
 
   fb = esp_camera_fb_get();

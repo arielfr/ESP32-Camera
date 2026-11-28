@@ -175,30 +175,41 @@ void endAVI(File &file, int fps, int width, int height) {
   uint32_t idx1Size = total_idx_entries * 16;
   file.write((uint8_t*)&idx1Size, 4);
 
-  // Build idx1 in actual chunk write order (not assumed V-A interleaving)
+  // Build idx1 in actual chunk write order (not assumed V-A interleaving).
+  // Entries are batched (IDX1_BATCH x 16 bytes per file.write): a long clip has
+  // ~18000 entries, and four tiny writes each made stopping take seconds.
+  // Same bytes as before: fourcc, flags, offset from 'movi', size (all LE).
+  struct Idx1Entry { char id[4]; uint32_t flags, offset, size; };
+  static const int IDX1_BATCH = 512;                 // 8 KB, static: off the stack
+  static Idx1Entry batch[IDX1_BATCH];
+  int nb = 0;
   uint32_t chunkOffset = 4;
   int vi = 0, ai = 0;
   for (int i = 0; i < avi_total_chunks; i++) {
+    Idx1Entry &e = batch[nb++];
     if (avi_chunk_order && avi_chunk_order[i] == 0) {
       uint32_t fSize = (avi_frame_sizes && vi < MAX_AVI_FRAMES) ? avi_frame_sizes[vi] : 0;
-      file.write((const uint8_t*)"00dc", 4);
-      uint32_t kf = 0x10;  // AVIIF_KEYFRAME
-      file.write((uint8_t*)&kf, 4);
-      file.write((uint8_t*)&chunkOffset, 4);
-      file.write((uint8_t*)&fSize, 4);
+      memcpy(e.id, "00dc", 4);
+      e.flags = 0x10;  // AVIIF_KEYFRAME
+      e.offset = chunkOffset;
+      e.size = fSize;
       chunkOffset += fSize + 8;
       vi++;
     } else {
       uint32_t aSize = (avi_audio_sizes && ai < MAX_AVI_FRAMES) ? avi_audio_sizes[ai] : 0;
-      file.write((const uint8_t*)"01wb", 4);
-      uint32_t noKf = 0x00;
-      file.write((uint8_t*)&noKf, 4);
-      file.write((uint8_t*)&chunkOffset, 4);
-      file.write((uint8_t*)&aSize, 4);
+      memcpy(e.id, "01wb", 4);
+      e.flags = 0x00;
+      e.offset = chunkOffset;
+      e.size = aSize;
       chunkOffset += aSize + 8;
       ai++;
     }
+    if (nb == IDX1_BATCH || i == avi_total_chunks - 1) {
+      file.write((const uint8_t*)batch, nb * sizeof(Idx1Entry));
+      nb = 0;
+    }
   }
+  static_assert(sizeof(Idx1Entry) == 16, "idx1 entries must be 16 bytes");
 
   // step 3: capture exact file position right after idx1 — file.size() may return
   // stale data before FAT commits, which caused riffSize = 0xFFFFFFF8 in MediaInfo.
