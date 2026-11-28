@@ -604,6 +604,7 @@ void startWiFiMode() {
     }
     if (ok) {
       thumbCacheInvalidate(filename.c_str());
+      thumbRemoveFile(filename.c_str());
       request->send(200, "application/json", "{\"ok\":true}");
       Serial.printf("[WIFI] Deleted: %s\n", filename.c_str());
     } else {

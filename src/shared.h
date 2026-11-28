@@ -472,6 +472,7 @@ void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
 #define THUMB_CACHE_SLOTS 120                     // 10 grid pages, ~1.5 MB PSRAM
 void thumbCacheInit();                             // once at boot (allocateBuffers)
 void thumbCacheInvalidate(const char *path);       // after deleting a file
+void thumbRemoveFile(const char *path);            // delete its saved /.thumbs file (takes spiMutex)
 void thumbCacheClear();                            // SD card removed / swapped
 void runSlideshow();
 

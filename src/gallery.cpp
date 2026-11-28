@@ -163,6 +163,29 @@ static int thumbCacheClaim(const char *path) {
   return best;
 }
 
+// ---- Persistent thumbnails on the SD card ----
+// Decoding a 1280x720 photo even at 1/8 takes ~270-350 ms (tjpgd still parses
+// the whole stream), so decoded thumbnails are also saved to /.thumbs/<name>.t
+// and reused after a reboot (~12.7 KB each, read in ~15 ms). The header stores
+// the source file size: a mismatch (file replaced, name reused after deleting
+// from a PC) means the thumbnail is stale and it is rebuilt. Deleting a file on
+// the device or via the portal removes its thumbnail (thumbRemoveFile).
+#define THUMB_DIR "/.thumbs"
+struct ThumbFileHdr { char magic[4]; uint32_t srcSize; uint16_t w, h; };
+
+static void thumbFilePath(const char *path, char *out, size_t n) {
+  snprintf(out, n, THUMB_DIR "%s.t", path);   // path starts with '/'
+}
+
+void thumbRemoveFile(const char *path) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    if (SD.exists(tp)) SD.remove(tp);
+    xSemaphoreGive(spiMutex);
+  }
+}
+
 // Helper: render one thumbnail cell (grid index 0..GRID_ITEMS_PER_PAGE-1).
 // Cached: pushed straight from PSRAM. Otherwise the file is read from SD (photo,
 // or frame 12 of an AVI), decoded into a cache slot and pushed. Placeholder on
@@ -177,19 +200,43 @@ static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
   if (slot < 0) {
     uint8_t *buf = dispBuf[0];
     size_t jpgLen = 0;
+    uint32_t srcSize = 0;
+    bool fromFile = false;
+    char tp[48];
+    thumbFilePath(path, tp, sizeof(tp));
+    const size_t pixBytes = (size_t)THUMB_W * THUMB_H * sizeof(uint16_t);
+    uint32_t tOpen = 0, tRead = 0, tDec = 0, t = micros();   // DEBUG_PERF timings
     if (buf && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       File f = SD.open(path, FILE_READ);
+      tOpen = micros() - t; t = micros();
       if (f) {
-        if (isVideo) {
-          jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
-        } else {
-          size_t sz = f.size();
-          if (sz <= DISP_BUF_SIZE) jpgLen = f.read(buf, sz);
+        srcSize = f.size();
+        // 1) Saved thumbnail that still matches the file?
+        File tf = SD.open(tp, FILE_READ);
+        if (tf) {
+          ThumbFileHdr th;
+          if (tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
+              th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
+              (slot = thumbCacheClaim(path)) >= 0) {
+            fromFile = (tf.read((uint8_t*)thumbSlotPixels(slot), pixBytes) == pixBytes);
+            if (!fromFile) { thumbCacheInvalidate(path); slot = -1; }
+          }
+          tf.close();
+        }
+        // 2) Otherwise read the JPEG (photo, or frame 12 of the video)
+        if (!fromFile) {
+          if (isVideo) {
+            jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
+          } else if (srcSize <= DISP_BUF_SIZE) {
+            jpgLen = f.read(buf, srcSize);
+          }
         }
         f.close();
       }
+      tRead = micros() - t;
       xSemaphoreGive(spiMutex);
     }
+    t = micros();
 
     if (jpgLen > 0 && (slot = thumbCacheClaim(path)) >= 0) {
       // Decode into PSRAM (no SPI bus involved), plus the video play icon
@@ -209,6 +256,25 @@ static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
         ok = thumbSprite.drawJpg(buf, jpgLen, 0, 0, THUMB_W, THUMB_H, 0, 0, (float)THUMB_W / 1280.0f);
       }
       if (!ok) { thumbCacheInvalidate(path); slot = -1; }
+      // Save it for next time (also after a reboot)
+      if (slot >= 0 && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+        static bool dirReady = false;
+        if (!dirReady) dirReady = SD.exists(THUMB_DIR) || SD.mkdir(THUMB_DIR);
+        File tf = SD.open(tp, FILE_WRITE);
+        if (tf) {
+          ThumbFileHdr th = { {'T', 'H', 'B', '1'}, srcSize, THUMB_W, THUMB_H };
+          tf.write((const uint8_t*)&th, sizeof(th));
+          tf.write((const uint8_t*)thumbSlotPixels(slot), pixBytes);
+          tf.close();
+        }
+        xSemaphoreGive(spiMutex);
+      }
+    }
+    tDec = micros() - t;
+    if (DEBUG_PERF) {
+      Serial.printf("[PERF] thumb %s: open %.1f ms, %s %.1f ms (%u B), decode+save %.1f ms\n",
+                    path, tOpen / 1000.0f, fromFile ? "thumb file" : "read", tRead / 1000.0f,
+                    (unsigned)(fromFile ? pixBytes : jpgLen), tDec / 1000.0f);
     }
   }
 
@@ -381,9 +447,68 @@ void drawGalleryPhotoView() {
 // Extract the Nth JPEG frame from an AVI file's MOVI list.
 // Returns the JPEG data size written to buf, or 0 on failure.
 // Caller must hold spiMutex (SD file access) and ensure buf is large enough.
+// Fast path: find the frame through the idx1 index at the end of the file (one
+// small read) instead of walking every chunk header from the start (~25 reads
+// and seeks for frame 12, ~180 ms). Layout written by avi_writer.cpp: the movi
+// LIST header is at 312 ("LIST", size, "movi"), idx1 offsets are relative to the
+// "movi" fourcc at 320, and after the movi list come INFO and idx1.
+// Returns 0 if the index is missing or does not check out (e.g. an unfinished
+// recording, whose header is still zero): the caller then walks the chunks.
+static size_t extractAVIFrameIdx1(File &f, uint8_t *buf, size_t bufSize, int targetFrame) {
+  const uint32_t MOVI_LIST = 312, MOVI_FOURCC = 320;
+  uint8_t h[12];
+  f.seek(MOVI_LIST);
+  if (f.read(h, 12) != 12 || memcmp(h, "LIST", 4) != 0 || memcmp(h + 8, "movi", 4) != 0) return 0;
+  uint32_t moviSize;
+  memcpy(&moviSize, h + 4, 4);
+  if (moviSize < 4) return 0;
+
+  // Walk the few top-level chunks after movi (INFO LIST, then idx1)
+  uint32_t pos = MOVI_FOURCC + moviSize, fileSize = f.size();
+  for (int guard = 0; guard < 4 && pos + 8 <= fileSize; guard++) {
+    f.seek(pos);
+    if (f.read(h, 8) != 8) return 0;
+    uint32_t sz;
+    memcpy(&sz, h + 4, 4);
+    if (memcmp(h, "idx1", 4) == 0) {
+      // Entries: fourcc, flags, offset, size (16 bytes). Read in small batches.
+      uint8_t e[16 * 32];
+      uint32_t entries = sz / 16, read = 0;
+      int vIdx = 0;
+      while (read < entries) {
+        uint32_t n = entries - read;
+        if (n > 32) n = 32;
+        if (f.read(e, n * 16) != n * 16) return 0;
+        for (uint32_t i = 0; i < n; i++) {
+          const uint8_t *en = e + i * 16;
+          if (memcmp(en, "00dc", 4) != 0) continue;
+          if (vIdx++ != targetFrame) continue;
+          uint32_t off, len;
+          memcpy(&off, en + 8, 4);
+          memcpy(&len, en + 12, 4);
+          if (len == 0 || len > bufSize) return 0;
+          // Verify the chunk header the index points at before trusting it
+          f.seek(MOVI_FOURCC + off);
+          uint8_t ch[8];
+          if (f.read(ch, 8) != 8 || memcmp(ch, "00dc", 4) != 0) return 0;
+          return (f.read(buf, len) == len) ? len : 0;
+        }
+        read += n;
+      }
+      return 0;
+    }
+    pos += 8 + sz + (sz & 1);
+  }
+  return 0;
+}
+
 size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFrame) {
   if (!aviFile || !buf || bufSize == 0) return 0;
 
+  size_t n = extractAVIFrameIdx1(aviFile, buf, bufSize, targetFrame);
+  if (n > 0) return n;
+
+  // Fallback: walk the movi chunks from the start
   aviFile.seek(AVI_HEADER_SIZE);  // skip AVI header, enter MOVI
 
   int videoFrameIdx = 0;

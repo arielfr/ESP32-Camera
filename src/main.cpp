@@ -751,6 +751,7 @@ static void handleNavEvent(const InputEvent &ev) {
           Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
           if (ok) {
             thumbCacheInvalidate(galleryFiles[galleryIndex]);
+            thumbRemoveFile(galleryFiles[galleryIndex]);
             free(galleryFiles[galleryIndex]);
             for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
               galleryFiles[i] = galleryFiles[i + 1];

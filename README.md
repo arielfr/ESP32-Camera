@@ -197,6 +197,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
   - **PC/laptop users:** connect manually to the network shown on screen. By default it is `ESP32-Camera`, an **open network** (no password)
 - Navigate to `http://192.168.4.1` — tabbed interface: **Photos** and **Videos** tabs, each sorted **newest-first** with file count badges
 - Both photos and videos display thumbnail previews; video thumbnails are extracted from frame ~1.2 s into the clip
+- The camera keeps decoded gallery thumbnails in a hidden `/.thumbs` folder on the SD card (~13 KB per file) so the gallery opens fast; it is rebuilt automatically and can be deleted safely
 - Downloads include a `Content-Length` header so the browser shows a progress bar with percentage
 - **Bulk delete:** tap **☑ Select** to enter selection mode, check individual files, then **Delete Selected (N)** — a single confirmation before deleting
 - **Delete all:** tap **⚠ Delete All** to remove every file in the current tab (Photos or Videos) with one confirmation

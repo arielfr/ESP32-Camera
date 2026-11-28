@@ -123,7 +123,8 @@ Primero solo la pantalla; el touch va en el punto 8.
   - [x] Medición del viewfinder (`DEBUG_PERF`): `fb_get` 77 ms, copia 12 ms, envío SPI 47 ms → el límite era la cámara. **XCLK 20 → 24 MHz: 11,1 → 14,8 FPS** en el viewfinder y foto 1,40 → 1,19 s; el video sigue en ~9,8 FPS. Probado en la placa.
   - [x] SD a más de 20 MHz: descartado (decisión del usuario; ganancia chica, riesgo de corromper la SD).
   - [x] Caché de miniaturas en PSRAM (120 miniaturas, ~1,5 MB, por nombre de archivo; se invalida al borrar y al sacar la SD). Medido: página nueva 4,45 s → página ya vista **52 ms**. Probado en la placa, incluido el borrado.
-  - [ ] La primera carga tarda ~370 ms por miniatura (más de lo estimado). Medir qué parte pesa: apertura del archivo, lectura de la SD o decodificación/escalado.
+  - [x] Primera carga medida (`DEBUG_PERF`): fotos ~300 ms de decodificación por miniatura (tjpgd recorre todo el JPEG aunque reduzca a 1/8), videos ~178 ms de lectura (recorrer los chunks hasta el frame 12). Arreglos: `extractAVIFrame` usa el índice `idx1` (lectura 178 → ~70 ms, con fallback al recorrido) y las miniaturas se guardan en `/.thumbs/<archivo>.t` (12,7 KB, se valida con el tamaño del original, se borran con el archivo). Resultado tras reiniciar: página de fotos 4,3 s → **0,43 s**, de videos 3,7 s → **0,47 s**; la primera vez que se ve un archivo cuesta ~70 ms más (se guarda la miniatura).
+  - [ ] (Opcional) Decodificador JPEG más rápido (p. ej. JPEGDEC) para la primera vista.
   - [ ] Menos frames de calentamiento de la foto (hoy 15 ≈ 1,2 s): riesgo de exposición sin estabilizar.
 - [ ] Hubo **un reinicio inesperado** en modo WiFi (no se repitió). Ahora el arranque loguea `[BOOT] Reset reason`; si vuelve a pasar, ver si fue brownout.
 
