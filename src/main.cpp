@@ -1,4 +1,5 @@
 #include "shared.h"
+#include "ff.h"   // f_getfree: SD cluster size
 
 // ================= NVS NAMESPACES =================
 // "cnt" — file counters (pictureNumber, videoNumber)
@@ -25,9 +26,13 @@ volatile AppState appState = STATE_IDLE;
 EventGroupHandle_t appEvents;
 QueueHandle_t inputEventQueue = NULL;
 SDStatus globalSDState = {false, false, "NO CARD"};
-CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 0, 12, 10, 0, 0, 0, 5 };
+CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 0, 5 };
 camera_config_t config;
 int pictureNumber = 0;
+TaskHandle_t sdMonitorHandle = NULL;
+std::atomic<uint32_t> sdFreeKB{0};
+std::atomic<uint32_t> sdClusterBytes{32 * 1024};
+static std::atomic<uint32_t> sdCardMB{0};   // raw card size in MB (10^6), for the "SD 64GB" label
 int videoNumber = 0;
 unsigned long recordingStartTime = 0;
 File videoFile;
@@ -39,6 +44,11 @@ volatile size_t dispLen[2] = {0, 0};
 std::atomic<int> dispWriteSlot{0};
 std::atomic<int> dispReadSlot{-1};
 std::atomic<int> dispRendering{-1};
+// Software effect pipeline (idle viewfinder): taskCapture hands a frame to taskFx
+// (core 0), which applies the effect while taskDisplay (core 1) pushes the
+// previous frame, then publishes it. Slot taskFx is working on, -1 = idle.
+static std::atomic<int> dispFxBusy{-1};
+static TaskHandle_t taskFxHandle = NULL;
 
 // Recorder pool
 uint8_t *recPool[REC_POOL_SIZE] = {nullptr, nullptr, nullptr};
@@ -86,10 +96,13 @@ volatile uint32_t dbgEncLong  = 0;
 
 // ================= TASK PROTOTYPES (file-local) =================
 static void taskSDMonitor(void *pvParameters);
+static std::atomic<bool> vfGridOn{false};      // rule-of-thirds overlay (NVS cam/vfgrid)
+static uint32_t readSdClusterBytes(uint64_t totalBytes);
 static void taskCapture(void *pvParameters);
 static void taskDisplay(void *pvParameters);
 static void taskRecorder(void *pvParameters);
 static void taskInput(void *pvParameters);
+static void taskFx(void *pvParameters);
 static void savePhotoHighRes();
 static void drawStatusBar(float fps);
 static void encoderISR();
@@ -162,6 +175,12 @@ void setup() {
 
   // Load camera settings from NVS
   loadCameraSettings();
+  {
+    Preferences p;
+    p.begin("cam", true);
+    vfGridOn = p.getBool("vfgrid", false);
+    p.end();
+  }
 
   // Build EXIF metadata block (cached in PSRAM for all photo saves)
   buildExifBlock();
@@ -195,9 +214,10 @@ void setup() {
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
 
   allocateBuffers();
+  if (DEBUG_PERF) swEffectBenchmark((uint16_t *)dispBuf[0]);
 
   // Task: SD Card Monitor (Core 0, Priority 1)
-  xTaskCreatePinnedToCore(taskSDMonitor, "SD_Mon", 4096, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(taskSDMonitor, "SD_Mon", 4096, NULL, 1, &sdMonitorHandle, 0);
 
   // Task: Button/Input Handler (Core 0, Priority 2)
   xTaskCreatePinnedToCore(taskInput, "Input", 6144, NULL, 2, NULL, 0);  // 6 KB: also runs touch calibration
@@ -207,6 +227,10 @@ void setup() {
 
   // Task: AVI Recorder / SD Writer (Core 0, Priority 4)
   xTaskCreatePinnedToCore(taskRecorder, "Recorder", 8192, NULL, 4, NULL, 0);
+
+  // Task: software effect on the preview (Core 0, Priority 3): runs in parallel
+  // with the SPI push on core 1 (the effect costs 10-70 ms per frame)
+  xTaskCreatePinnedToCore(taskFx, "Fx", 4096, NULL, 3, &taskFxHandle, 0);
 
   // Task: TFT Display (Core 1, Priority 3)
   xTaskCreatePinnedToCore(taskDisplay, "Display", 16384, NULL, 3, &taskDisplayHandle, 1);
@@ -254,6 +278,7 @@ void allocateBuffers() {
 
   thumbInit();
   jpegViewInit();
+  swEffectInit();
 
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -262,6 +287,16 @@ void allocateBuffers() {
 // ================= CAMERA SCREEN LAYOUT =================
 // Starts dirty so the first camera frame after boot draws the button column.
 static std::atomic<bool> vfPanelDirty{true};   // button column needs a full redraw
+static std::atomic<bool> vfBarDirty{true};     // bottom bar (GRID / FX) needs a redraw
+static std::atomic<bool> vfApplyPending{false};// taskCapture: re-apply sensor settings
+// Size of the last HD photo and its quality, for the remaining-photos estimate
+static std::atomic<uint32_t> lastPhotoBytes{0};
+static std::atomic<int> lastPhotoQuality{-1};
+// Bytes per second of the last recording (file size / duration), for the
+// remaining-video estimate. Until then: ~10 KB frames x TARGET_FPS + 16-bit audio
+// + chunk headers and index (docs/PERFORMANCE.md: frames ~10 KB at quality 12).
+static constexpr uint32_t VIDEO_EST_BPS = 10 * 1024 * TARGET_FPS + AUDIO_SAMPLE_RATE * 2 + 1024;
+static std::atomic<uint32_t> lastVideoBps{0};
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
 
 // Camera screens: preview + button column.
@@ -269,6 +304,7 @@ static bool vfPanelRec = false;                // recording state the column was
 // approximate counters, no locking needed for a diagnostic).
 static uint32_t perfGetUs = 0, perfGetN = 0, perfCopyUs = 0, perfCopyN = 0;
 static uint32_t perfLockUs = 0, perfLockN = 0, perfPushUs = 0, perfPushN = 0;
+static uint32_t perfFxUs = 0, perfFxN = 0;   // software effect on the preview
 
 static bool isCameraState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
@@ -296,7 +332,113 @@ static void drawVfSidePanel(bool recording) {
   tft.setTextDatum(top_left);
 }
 
-// Status block at the top of the button column: FPS (or REC + time), SD, version.
+// Bottom band of the idle viewfinder: GRID toggle and FX (image effect) buttons.
+// Caller holds spiMutex.
+static void drawVfBottomBar() {
+  tft.fillRect(VF_IMG_X, VF_BOT_BAND_Y, UI_W, SCREEN_H - VF_BOT_BAND_Y, TFT_BLACK);
+  auto button = [](const UiRect &r, const char *label, bool active) {
+    tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, active ? 0x0400 : 0x2104);   // dark green when on
+    tft.drawRoundRect(r.x, r.y, r.w, r.h, 8, active ? TFT_GREEN : 0x7BEF);
+    tft.setTextDatum(middle_center);
+    tft.setTextSize(2);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  };
+  button(VF_GRID_BTN, "GRID", vfGridOn);
+  // Off: what the button is ("TMR", "FX: None"); on: just the value ("5s", "Sepia")
+  char tmr[12];
+  if (camSettings.selftimer_seconds > 0) snprintf(tmr, sizeof(tmr), "%ds", camSettings.selftimer_seconds);
+  else                                   snprintf(tmr, sizeof(tmr), "TMR");
+  button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0);
+  const int fxi = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
+  button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE);
+  tft.setTextDatum(top_left);
+}
+
+// Photos that still fit on the card. Each file takes whole FAT clusters (often
+// 32 KB), and every photo also gets a gallery thumbnail file, so both are rounded
+// up. The photo size is the last real one at this quality, else the typical size.
+// -1 = no card.
+static int remainingPhotos() {
+  if (!globalSDState.isMounted) return -1;
+  const uint64_t freeB = (uint64_t)sdFreeKB.load() * 1024;
+  if (freeB <= SD_RESERVE_BYTES) return 0;
+  const uint32_t cl = max<uint32_t>(sdClusterBytes.load(), 512);
+  const int q = camSettings.jpeg_quality;
+  uint32_t photo = (lastPhotoQuality.load() == q && lastPhotoBytes.load() > 0)
+                   ? lastPhotoBytes.load()
+                   : PHOTO_QUALITY_EST_KB[photoQualityLevel(q)] * 1024;
+  auto roundUp = [cl](uint32_t b) { return (b + cl - 1) / cl * cl; };
+  const uint32_t per = roundUp(photo) + roundUp(THUMB_W * THUMB_H * 2 + 64);
+  return (int)min<uint64_t>((freeB - SD_RESERVE_BYTES) / per, 999999);   // fits the band
+}
+
+// Minutes of video that still fit on the card (-1 = no card).
+static int remainingVideoMinutes() {
+  if (!globalSDState.isMounted) return -1;
+  const uint64_t freeB = (uint64_t)sdFreeKB.load() * 1024;
+  if (freeB <= SD_RESERVE_BYTES) return 0;
+  const uint32_t bps = lastVideoBps.load() ? lastVideoBps.load() : VIDEO_EST_BPS;
+  return (int)min<uint64_t>((freeB - SD_RESERVE_BYTES) / bps / 60, 999 * 60 + 59);
+}
+
+// Top band: photos left on the left, video time left on the right (red dot =
+// recording time). Caller holds spiMutex.
+static void drawVfPhotosLeft() {
+  tft.fillRect(VF_IMG_X, 0, UI_W, VF_IMG_Y, TFT_BLACK);
+  const int n = remainingPhotos();
+  if (n < 0) return;   // no card: the column already says NO SD
+  // Thousands separated with a dot (80.081): big cards give 5-6 digit counts
+  char num[12];
+  if (n >= 1000) snprintf(num, sizeof(num), "%d.%03d", n / 1000, n % 1000);
+  else           snprintf(num, sizeof(num), "%d", n);
+  char t[28];
+  snprintf(t, sizeof(t), "%s photo%s", num, n == 1 ? "" : "s");   // "left" dropped: no room for both
+  tft.setTextSize(2);
+  tft.setTextDatum(middle_left);
+  tft.setTextColor(n < 20 ? TFT_ORANGE : 0xBDF7);
+  tft.drawString(t, VF_IMG_X + 8, VF_IMG_Y / 2);
+
+  const int m = remainingVideoMinutes();
+  char v[16];
+  if (m >= 60) snprintf(v, sizeof(v), "%dh%02dm", m / 60, m % 60);
+  else         snprintf(v, sizeof(v), "%d min", m);
+  tft.setTextDatum(middle_right);
+  tft.setTextColor(m < 5 ? TFT_ORANGE : 0xBDF7);
+  const int right = VF_IMG_X + UI_W - 8;
+  tft.drawString(v, right, VF_IMG_Y / 2);
+  tft.fillCircle(right - tft.textWidth(v) - 12, VF_IMG_Y / 2, 5, TFT_RED);
+  tft.setTextDatum(top_left);
+}
+
+void vfToggleGrid() {
+  vfGridOn = !vfGridOn;
+  Preferences p;
+  p.begin("cam", false);
+  p.putBool("vfgrid", vfGridOn);
+  p.end();
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+void vfCycleTimer() {
+  int i = 0;
+  while (i < SELFTIMER_STEP_COUNT && SELFTIMER_STEPS[i] != camSettings.selftimer_seconds) i++;
+  camSettings.selftimer_seconds = SELFTIMER_STEPS[(i + 1) % SELFTIMER_STEP_COUNT];   // unknown -> Off
+  saveCameraSettings();
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+void vfCycleEffect(int dir) {
+  camSettings.special_effect = (camSettings.special_effect + dir + FX_COUNT) % FX_COUNT;
+  saveCameraSettings();
+  vfApplyPending = true;   // applied by taskCapture between frames (it owns the sensor)
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+// Status block at the top of the button column: FPS (or REC + time), SD.
 // Caller holds spiMutex.
 static void drawVfStatus(float fps, bool recording) {
   const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
@@ -322,14 +464,17 @@ static void drawVfStatus(float fps, bool recording) {
   tft.drawString(f, cx, 21);
 
   bool sdOk = globalSDState.isMounted && !globalSDState.isFull;
+  // Card size as printed on it: decimal GB from the raw size (a "64GB" card is
+  // ~63.9e9 bytes; the FAT volume is smaller, the counters above show free space)
+  char sdLabel[16] = "SD";
+  const uint32_t mb = sdCardMB.load();
+  if (mb >= 1000)  snprintf(sdLabel, sizeof(sdLabel), "SD %luGB", (unsigned long)((mb + 500) / 1000));
+  else if (mb > 0) snprintf(sdLabel, sizeof(sdLabel), "SD %luMB", (unsigned long)mb);
   dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
-           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : "SD"),
+           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : sdLabel),
            sdOk ? TFT_WHITE : TFT_RED);
 
-  tft.setTextSize(1);
-  tft.setTextDatum(middle_center);
-  tft.setTextColor(0x4208);
-  tft.drawString(FIRMWARE_VERSION, cx, 78);
+  if (!recording) drawVfPhotosLeft();
 
   if (recording) {
     // Elapsed time with a blinking REC dot, centred in the band below the preview
@@ -415,7 +560,8 @@ static void taskSDMonitor(void *pvParameters) {
         } else {
           globalSDState.isMounted = true;
           uint64_t freeBytes = SD.totalBytes() - SD.usedBytes();
-          globalSDState.isFull = (freeBytes < 10 * 1024 * 1024);
+          sdFreeKB = (uint32_t)(freeBytes / 1024);
+          globalSDState.isFull = (freeBytes < SD_RESERVE_BYTES);
           globalSDState.errorMsg = globalSDState.isFull ? "SD FULL" : "READY";
         }
         xSemaphoreGive(spiMutex);
@@ -427,7 +573,7 @@ static void taskSDMonitor(void *pvParameters) {
             if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
               // Red banner over the bottom text lines of the pairing screen
               tft.fillRect(0, SCREEN_H - 34, SCREEN_W, 34, TFT_RED);
-              tft.setFont(&fonts::FreeSansBold12pt7b);
+              uiFont(&fonts::FreeSansBold12pt7b);
               tft.setTextDatum(middle_center);
               tft.setTextColor(TFT_WHITE);
               tft.drawString("SD CARD REMOVED", SCREEN_W / 2, SCREEN_H - 17);
@@ -453,11 +599,13 @@ static void taskSDMonitor(void *pvParameters) {
       continue;
     }
 
+    bool justMounted = false;
     if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
 
       bool currentMount = false;
       bool currentFull = false;
       String msg = "";
+      const bool wasMounted = globalSDState.isMounted;
 
       if (SD.cardType() == CARD_NONE || SD.totalBytes() == 0) {
         SD.end();
@@ -477,8 +625,13 @@ static void taskSDMonitor(void *pvParameters) {
         uint64_t total = SD.totalBytes();
         uint64_t used = SD.usedBytes();
         uint64_t freeSpace = total - used;
+        sdFreeKB = (uint32_t)(freeSpace / 1024);
+        if (!wasMounted) {
+          sdClusterBytes = readSdClusterBytes(total);
+          sdCardMB = (uint32_t)(SD.cardSize() / 1000000ULL);
+        }
 
-        if (freeSpace < 10 * 1024 * 1024) {
+        if (freeSpace < SD_RESERVE_BYTES) {
           currentFull = true;
           msg = "SD FULL";
         }
@@ -486,17 +639,62 @@ static void taskSDMonitor(void *pvParameters) {
           currentFull = false;
           msg = "READY";
         }
+      } else {
+        sdFreeKB = 0;
       }
 
       globalSDState.isMounted = currentMount;
       globalSDState.isFull = currentFull;
       globalSDState.errorMsg = msg;
+      justMounted = currentMount && !wasMounted;
 
       xSemaphoreGive(spiMutex);
     }
 
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    // A recording cut by a power loss or a pulled card is repaired as soon as the
+    // card is back (takes spiMutex in batches; the viewfinder keeps running).
+    if (justMounted || (globalSDState.isMounted && aviRecoveryPending.exchange(false))) {
+      recoverInterruptedVideo();
+    }
+
+    // With a card: poll every 2 s (removal, free space). Without one, every
+    // SD.begin() attempt holds the shared bus ~600 ms and the viewfinder stutters
+    // (5-10 FPS instead of ~15), so retry less and less often: 3, 6, 12, 15 s.
+    // Anything that needs the card calls sdRequestCheck() to retry right away.
+    static uint32_t noCardDelayMs = 0;
+    if (globalSDState.isMounted) noCardDelayMs = 0;
+    else noCardDelayMs = noCardDelayMs == 0 ? 3000 : min<uint32_t>(noCardDelayMs * 2, 15000);
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(globalSDState.isMounted ? 2000 : noCardDelayMs));
   }
+}
+
+// Wakes taskSDMonitor for an immediate mount attempt (e.g. the user just tried to
+// take a photo without a card: the card may have been inserted since the last try).
+void sdRequestCheck() {
+  if (sdMonitorHandle) xTaskNotifyGive(sdMonitorHandle);
+}
+
+// FAT cluster size of the mounted card, for the remaining-photos estimate: every
+// file takes whole clusters (often 32 KB), which matters for ~40 KB photos.
+// The Arduino SD class hides its FatFs drive number, so read drive "0:" and accept
+// it only if it is the same volume (same total size). Caller holds spiMutex.
+static uint32_t readSdClusterBytes(uint64_t totalBytes) {
+  FATFS *fs = nullptr;
+  DWORD freeClust = 0;
+  if (f_getfree("0:", &freeClust, &fs) == FR_OK && fs) {
+#if FF_MAX_SS != FF_MIN_SS
+    const uint32_t ss = fs->ssize;
+#else
+    const uint32_t ss = FF_MAX_SS;
+#endif
+    const uint32_t cluster = (uint32_t)fs->csize * ss;
+    if ((uint64_t)cluster * (fs->n_fatent - 2) == totalBytes) {
+      Serial.printf("[SD] Cluster size: %u bytes\n", (unsigned)cluster);
+      return cluster;
+    }
+  }
+  Serial.println("[SD] Cluster size unknown, assuming 32 KB");
+  return 32 * 1024;
 }
 
 // ================= NAVIGATION STATE MACHINE =================
@@ -510,6 +708,8 @@ static void handleNavEvent(const InputEvent &ev) {
         // SD checks happen per-item (Gallery, WiFi) inside STATE_MENU_MAIN.
         menuMainSelection = 0;
         enterMenuMain();
+      } else if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        vfCycleEffect(ev.type == INPUT_ENC_CW ? 1 : -1);   // same as the FX button
       }
       break;
 
@@ -526,6 +726,7 @@ static void handleNavEvent(const InputEvent &ev) {
         switch (menuMainSelection) {
           case 0: // Gallery — requires SD
             if (!globalSDState.isMounted) {
+              sdRequestCheck();
               showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
               galleryNeedsRedraw = true;
               if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -538,6 +739,7 @@ static void handleNavEvent(const InputEvent &ev) {
             break;
           case 1: // WiFi — requires SD
             if (!globalSDState.isMounted) {
+              sdRequestCheck();
               showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
               galleryNeedsRedraw = true;
               if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -554,6 +756,7 @@ static void handleNavEvent(const InputEvent &ev) {
             break;
           case 3: // Timelapse — requires SD
             if (!globalSDState.isMounted) {
+              sdRequestCheck();
               showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
               galleryNeedsRedraw = true;
               if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -565,6 +768,7 @@ static void handleNavEvent(const InputEvent &ev) {
             break;
           case 4: // Slideshow — requires SD
             if (!globalSDState.isMounted) {
+              sdRequestCheck();
               showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
               galleryNeedsRedraw = true;
               if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -845,10 +1049,10 @@ static void handleNavEvent(const InputEvent &ev) {
                 tft.fillScreen(TFT_BLACK);
                 uiDrawHeader("COUNTERS RESET", TFT_GREEN, false);
                 tft.setTextDatum(middle_center);
-                tft.setFont(&fonts::FreeSansBold18pt7b);
+                uiFont(&fonts::FreeSansBold18pt7b);
                 tft.setTextColor(TFT_RED);
                 tft.drawString("WARNING", SCREEN_W / 2, 100);
-                tft.setFont(&fonts::FreeSans12pt7b);
+                uiFont(&fonts::FreeSans12pt7b);
                 tft.setTextColor(TFT_WHITE);
                 tft.drawString("Photos and videos now start again at 0,", SCREEN_W / 2, 150);
                 tft.drawString("so the gallery order will be wrong.", SCREEN_W / 2, 178);
@@ -904,7 +1108,7 @@ static void handleNavEvent(const InputEvent &ev) {
           case 2: val = &camSettings.saturation;    lo = -2; hi = 2; break;
           case 3: val = &camSettings.ae_level;      lo = -2; hi = 2; break;
           case 4: val = &camSettings.wb_mode;       lo = 0;  hi = 4; break;
-          case 5: val = &camSettings.special_effect; lo = 0; hi = 6; break;
+          case 5: val = &camSettings.special_effect; lo = 0; hi = FX_COUNT - 1; break;
           case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
           case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
           case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
@@ -1063,6 +1267,7 @@ static void taskInput(void *pvParameters) {
               sendEvent(INPUT_BTN_SHORT);
             }
           } else {
+            sdRequestCheck();
             showTFTMessage(errMsg.c_str(), TFT_RED, 2000);
           }
         } else if (appState == STATE_SELFTIMER_COUNTDOWN) {
@@ -1114,6 +1319,7 @@ static void taskInput(void *pvParameters) {
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(100))) {
           if (!globalSDState.isMounted) errorMsg = "NO SD CARD!";
           else if (globalSDState.isFull)  errorMsg = "SD FULL!";
+          else if (aviRecoveryBusy)       errorMsg = "FIXING LAST VIDEO";
           else cardReady = true;
           xSemaphoreGive(spiMutex);
         }
@@ -1126,6 +1332,7 @@ static void taskInput(void *pvParameters) {
           }
           shutterPressTime = 0;  // re-arm
         } else {
+          sdRequestCheck();
           showTFTMessage(errorMsg.c_str(), TFT_RED, 2000);
           shutterPressTime = 0;
         }
@@ -1299,6 +1506,11 @@ static void taskCapture(void *pvParameters) {
       camWdgLastReset = 0;  // recording/photo/stopping — re-arm after returning to IDLE
     }
 
+    // FX changed from the viewfinder: apply between frames (SCCB, a few ms)
+    if (appState == STATE_IDLE && vfApplyPending.exchange(false)) {
+      applySettings(esp_camera_sensor_get());
+    }
+
     // ---- Handle state transition events ----
     EventBits_t bits = xEventGroupGetBits(appEvents);
 
@@ -1330,6 +1542,7 @@ static void taskCapture(void *pvParameters) {
         if (videoFile) {
           videoNumber++;
           { Preferences p; p.begin("cnt", false); p.putInt("vid", videoNumber); p.end(); }
+          aviMarkRecording(path.c_str());   // cleared by endAVI() once the file is complete
           startAVI(videoFile, 10, 480, 320);
           started = true;
         } else {
@@ -1417,6 +1630,9 @@ static void taskCapture(void *pvParameters) {
           xSemaphoreGive(spiMutex);
         }
         if (fileSize > 0) thumbSaveFromJpeg(recVideoPath, recThumbJpg, thumbLen, fileSize, true);
+        // Real bitrate for the remaining-video estimate (clips of 5 s or more)
+        const uint32_t recMs = millis() - recordingStartTime;
+        if (fileSize > 0 && recMs >= 5000) lastVideoBps = (uint32_t)((uint64_t)fileSize * 1000 / recMs);
       }
 
       // keep the notification visible ~1 s in total
@@ -1459,19 +1675,29 @@ static void taskCapture(void *pvParameters) {
 
     // Copy frame for display (double buffer ping-pong)
     // Skip during gallery states — dispBuf is reused for JPEG file decode.
-    // Skip if taskDisplay is currently rendering this slot.
+    // Skip if taskDisplay is currently rendering this slot, or taskFx working on it.
+    // With a software effect the frame goes to taskFx first (it publishes it);
+    // while taskFx is still busy the frame is dropped (the effect sets the pace).
     {
       AppState cs = appState;
       if (cs == STATE_IDLE || cs == STATE_RECORDING) {
         int ws = dispWriteSlot.load();
-        if (ws != dispRendering.load() && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
+        const bool viaFx = cs == STATE_IDLE && taskFxHandle &&
+                           FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
+        if (ws != dispRendering.load() && ws != dispFxBusy.load() &&
+            !(viaFx && dispFxBusy.load() >= 0) && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
           const uint32_t tCpy0 = micros();
           memcpy(dispBuf[ws], fb->buf, fb->len);
           if (DEBUG_PERF) { perfCopyUs += micros() - tCpy0; perfCopyN++; }
           dispLen[ws] = fb->len;
-          dispReadSlot.store(ws);
           dispWriteSlot.store(1 - ws);
-          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          if (viaFx) {
+            dispFxBusy.store(ws);              // before the hand-off: never overwritten meanwhile
+            xTaskNotify(taskFxHandle, (uint32_t)ws, eSetValueWithOverwrite);
+          } else {
+            dispReadSlot.store(ws);
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          }
         }
       }
     }
@@ -1536,6 +1762,28 @@ static void taskCapture(void *pvParameters) {
     }
 
     vTaskDelay(1);
+  }
+}
+
+// ================= TASK: SOFTWARE EFFECT (Core 0, Priority 3) =================
+// Applies the viewfinder's software effect to the frame taskCapture handed over
+// (slot in the notification value), then publishes it to taskDisplay. On core 0
+// it overlaps with the SPI push on core 1 instead of adding to it; before, the
+// effect ran inside taskDisplay, with the SPI bus held.
+static void taskFx(void *pvParameters) {
+  while (true) {
+    uint32_t slot = 0;
+    xTaskNotifyWait(0, 0xFFFFFFFF, &slot, portMAX_DELAY);
+    if (slot > 1 || !dispBuf[slot]) { dispFxBusy = -1; continue; }
+    const uint8_t swfx = FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
+    if (swfx && appState == STATE_IDLE) {
+      const uint32_t tFx0 = micros();
+      swEffectApply((uint16_t *)dispBuf[slot], UI_W, UI_H, 0, UI_H, swfx);
+      if (DEBUG_PERF) { perfFxUs += micros() - tFx0; perfFxN++; }
+    }
+    dispReadSlot.store((int)slot);
+    dispFxBusy.store(-1);
+    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
   }
 }
 
@@ -1633,7 +1881,9 @@ static void taskDisplay(void *pvParameters) {
         vfPanelRec = rec;
         drawVfSidePanel(rec);
         drawVfStatus(fps, rec);
+        vfBarDirty = !rec;
       }
+      if (!rec && vfBarDirty.exchange(false)) drawVfBottomBar();
 
       if (rec) {
         // Recording frames are 480x320 JPEGs. 1/2 scale (240x160) uses the
@@ -1655,6 +1905,20 @@ static void taskDisplay(void *pvParameters) {
       }
       else {
         // idle: the whole 320x240 frame in one transfer
+        // (software effect: already applied by taskFx)
+        if (vfGridOn) {
+          // Rule-of-thirds lines drawn into the frame itself (no flicker, ~free).
+          // White is 0xFFFF in either byte order.
+          uint16_t *px = (uint16_t *)dispBuf[rs];
+          for (int y = 0; y < UI_H; y++) {
+            px[y * UI_W + UI_W / 3] = 0xFFFF;
+            px[y * UI_W + 2 * UI_W / 3] = 0xFFFF;
+          }
+          for (int x = 0; x < UI_W; x++) {
+            px[(UI_H / 3) * UI_W + x] = 0xFFFF;
+            px[(2 * UI_H / 3) * UI_W + x] = 0xFFFF;
+          }
+        }
         const uint32_t tPush0 = micros();
         tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
         if (DEBUG_PERF) { perfPushUs += micros() - tPush0; perfPushN++; }
@@ -1674,10 +1938,12 @@ static void taskDisplay(void *pvParameters) {
       drawStatusBar(fps);
       if (DEBUG_PERF && appState == STATE_IDLE) {
         auto avg = [](uint32_t us, uint32_t n) { return n ? us / 1000.0f / n : 0.0f; };
-        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu)\n",
+        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu) | fx %s %.1f ms\n",
                       fps, avg(perfGetUs, perfGetN), (unsigned long)perfGetN, avg(perfCopyUs, perfCopyN),
-                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN);
+                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN,
+                      FX_NAMES[constrain(camSettings.special_effect, 0, FX_COUNT - 1)], avg(perfFxUs, perfFxN));
         perfGetUs = perfGetN = perfCopyUs = perfCopyN = perfLockUs = perfLockN = perfPushUs = perfPushN = 0;
+        perfFxUs = perfFxN = 0;
       }
       frame_count = 0;
       last_fps_time = now;
@@ -1685,7 +1951,7 @@ static void taskDisplay(void *pvParameters) {
   }
 }
 
-// Refreshes the status block of the camera button column (FPS, SD, version).
+// Refreshes the status block of the camera button column (FPS, SD).
 // Called from taskDisplay whenever the 1-second FPS window elapses; while
 // recording the block is refreshed from the render path instead.
 static void drawStatusBar(float fps) {
@@ -1749,6 +2015,10 @@ static void taskRecorder(void *pvParameters) {
           if (ok && audio_bytes_read > 0) {
             writeAVIAudioChunk(videoFile, (uint8_t*)audioRecBuf, audio_bytes_read);
           }
+          // Commit the file size to the directory about once a second: without it
+          // a power loss leaves a 0-byte file and recoverInterruptedVideo() has
+          // nothing to work with.
+          if (ok && avi_total_frames % AVI_FLUSH_FRAMES == 0) videoFile.flush();
           if (!ok) {
             Serial.println("Write error! Requesting recording stop (SD lost).");
             xSemaphoreGive(spiMutex);
@@ -1823,6 +2093,22 @@ static void savePhotoHighRes() {
     bool writeErr = false;
     bool sdLost = false;
 
+    // Software effect (Vignette, Grain, Pixel...): the sensor JPEG is decoded,
+    // processed and encoded again before saving. Falls back to the plain photo.
+    const uint8_t *jpg = fb->buf;
+    size_t jpgLen = fb->len;
+    const int fxIdx = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
+    const uint8_t swfx = FX_SOFTWARE[fxIdx];
+    Serial.printf("[FX] Photo effect: %s (%d)%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "");
+    if (swfx) {
+      const uint8_t *fxJpg = nullptr;
+      size_t fxLen = 0;
+      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, &fxJpg, &fxLen)) {
+        jpg = fxJpg;
+        jpgLen = fxLen;
+      }
+    }
+
     // SD write — separate mutex take to avoid nesting
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       if (SD.totalBytes() > 0) {
@@ -1832,7 +2118,7 @@ static void savePhotoHighRes() {
           pictureNumber++;
           path = "/hd_pic_" + String(pictureNumber) + ".jpg";
         }
-        Serial.printf("Saving (%u bytes, quality %d): %s\n", fb->len, camSettings.jpeg_quality, path.c_str());
+        Serial.printf("Saving (%u bytes, quality %d): %s\n", (unsigned)jpgLen, camSettings.jpeg_quality, path.c_str());
         const uint32_t tWriteStart = millis();
 
         File file = SD.open(path.c_str(), FILE_WRITE);
@@ -1842,14 +2128,14 @@ static void savePhotoHighRes() {
           size_t exifLen = getExifBlock(&exifData);
           bool writeOk = true;
           // SOI marker (0xFFD8)
-          if (file.write(fb->buf, 2) != 2) writeOk = false;
+          if (file.write(jpg, 2) != 2) writeOk = false;
           // EXIF APP1 segment
           if (writeOk && exifLen > 0 && exifData) {
             if (file.write(exifData, exifLen) != exifLen) writeOk = false;
           }
           // Rest of JPEG (skip SOI)
-          size_t remaining = fb->len - 2;
-          if (writeOk && file.write(fb->buf + 2, remaining) != remaining) writeOk = false;
+          size_t remaining = jpgLen - 2;
+          if (writeOk && file.write(jpg + 2, remaining) != remaining) writeOk = false;
           file.close();
           if (writeOk) {
             // Capture = camera re-init + exposure warm-up + grab; write = SD only
@@ -1858,12 +2144,26 @@ static void savePhotoHighRes() {
             pictureNumber++;
             { Preferences p; p.begin("cnt", false); p.putInt("pic", pictureNumber); p.end(); }
             saved = true;
+            // Remaining-photos estimate: real size at this quality, and the space
+            // used now (taskSDMonitor corrects it within 2 s)
+            // Plain photos only: one with a software effect is several times
+            // bigger and made the count drop ~5x after a single shot
+            if (!swfx) {
+              lastPhotoBytes = jpgLen + exifLen;
+              lastPhotoQuality = camSettings.jpeg_quality;
+            }
+            {
+              const uint32_t cl = max<uint32_t>(sdClusterBytes.load(), 512);
+              const uint32_t usedKB = ((jpgLen + exifLen + cl - 1) / cl * cl) / 1024;
+              uint32_t f = sdFreeKB.load();
+              sdFreeKB = f > usedKB ? f - usedKB : 0;
+            }
             // Keep a copy of the JPEG to build the gallery thumbnail after the
             // camera is back in viewfinder mode (dispBuf[0] is idle in STATE_PHOTO)
-            if (fb->len <= DISP_BUF_SIZE && dispBuf[0]) {
-              memcpy(dispBuf[0], fb->buf, fb->len);
-              thumbJpgLen = fb->len;
-              thumbFileSize = fb->len + exifLen;
+            if (jpgLen <= DISP_BUF_SIZE && dispBuf[0]) {   // bigger: built on first view
+              memcpy(dispBuf[0], jpg, jpgLen);
+              thumbJpgLen = jpgLen;
+              thumbFileSize = jpgLen + exifLen;
               strncpy(thumbPath, path.c_str(), sizeof(thumbPath) - 1);
             }
           } else {
@@ -1947,7 +2247,9 @@ void initCamera(pixformat_t format, framesize_t size, int jpeg_quality) {
 
   sensor_t *s = esp_camera_sensor_get();
   if (s) {
-    applySettings(s);
+    // Image effects are for photos (and the preview that frames them), not video
+    const bool isVideo = (format == VIDEO_MODE && size == VIDEO_RESOLUTION);
+    applySettings(s, !isVideo);
 
     // These are always-on control flags, not user-tuneable.
     s->set_whitebal(s, 1);
@@ -2028,7 +2330,7 @@ static void drawTimelapseStatus(const char *status, uint16_t statusColor, int re
                                 const char *lastMsg, uint16_t lastMsgColor) {
   tft.fillRect(0, UI_HEADER_H, SCREEN_W, TL_PAUSE_BTN.y - UI_HEADER_H - 2, TFT_BLACK);
   tft.setTextDatum(middle_center);
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextColor(statusColor);
   tft.drawString(status, SCREEN_W / 2, 80);
   if (remaining >= 0) {
@@ -2041,11 +2343,11 @@ static void drawTimelapseStatus(const char *status, uint16_t statusColor, int re
   char info[48];
   snprintf(info, sizeof(info), "Photos: %d     Interval: %ds     %02lu:%02lu",
            photos, interval, elapsedSec / 60, elapsedSec % 60);
-  tft.setFont(&fonts::FreeSans12pt7b);
+  uiFont(&fonts::FreeSans12pt7b);
   tft.setTextColor(TFT_WHITE);
   tft.drawString(info, SCREEN_W / 2, 196);
   if (lastMsg && lastMsg[0]) {
-    tft.setFont(&fonts::FreeSans9pt7b);
+    uiFont(&fonts::FreeSans9pt7b);
     tft.setTextColor(lastMsgColor);
     tft.drawString(lastMsg, SCREEN_W / 2, 226);
   }
@@ -2327,7 +2629,7 @@ static void runSelfTimerCountdown() {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
     tft.setTextDatum(middle_center);
-    tft.setFont(&fonts::FreeSansBold24pt7b);
+    uiFont(&fonts::FreeSansBold24pt7b);
     tft.setTextColor(TFT_WHITE);
     tft.drawString("CLICK!", SCREEN_W / 2, 172);
     uiResetFont();

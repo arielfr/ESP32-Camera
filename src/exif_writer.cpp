@@ -71,8 +71,7 @@ void buildExifBlock() {
   // ── String values ──
   const char *strMake     = "Retro Cam";
   const char *strModel    = "XIAO ESP32-S3 Sense";
-  char strSoftware[40];
-  snprintf(strSoftware, sizeof(strSoftware), "Retro Cam firmware %s", FIRMWARE_VERSION);
+  const char *strSoftware = "Retro Cam firmware";
   char strDateTime[20];
   formatExifDateTime(strDateTime);
 

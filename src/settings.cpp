@@ -10,7 +10,7 @@ void loadCameraSettings() {
   camSettings.wb_mode       = p.getInt("wb",     0);
   camSettings.special_effect = p.getInt("fx",    0);
   camSettings.hmirror       = p.getInt("hmirr",  1);
-  camSettings.vflip         = p.getInt("vflip",  0);
+  camSettings.vflip         = p.getInt("vflip",  1);
   // Snap to one of the Photo Quality levels (older firmware stored any 4..63)
   camSettings.jpeg_quality  = PHOTO_QUALITY_LEVELS[photoQualityLevel(
                                 p.getInt("jpgq", PHOTO_JPEG_QUALITY_DEFAULT))];
@@ -19,8 +19,44 @@ void loadCameraSettings() {
   camSettings.flashlight_on      = p.getInt("flash", 0);
   camSettings.selftimer_seconds  = p.getInt("stimer", 0);
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
+  const bool vflipMigrated = p.getBool("vflipmig", false);
+  const bool fxMigrated = p.getBool("fxmig", false);
   p.end();
+
+  // One-time migration of "fx": it used to hold the sensor effect id (0..6, Sepia
+  // = 6); it now holds the position in FX_NAMES. Sepia stays Sepia, the removed
+  // tints become None.
+  if (!fxMigrated) {
+    const int old = camSettings.special_effect;
+    camSettings.special_effect = (old == 6) ? FX_SEPIA : (old <= FX_GRAY ? old : FX_NONE);
+    Preferences w;
+    w.begin("cam", false);
+    w.putInt("fx", camSettings.special_effect);
+    w.putBool("fxmig", true);
+    w.end();
+    Serial.printf("[NVS] Effect %d -> %s (one-time migration).\n", old, FX_NAMES[camSettings.special_effect]);
+  }
+  camSettings.special_effect = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
+
+  // One-time migration: the camera is now mounted upside down and V Flip defaults
+  // to on, but boards that already saved settings kept vflip = 0. Turn it on once;
+  // the marker makes a later Settings > V Flip change stick.
+  if (!vflipMigrated) {
+    camSettings.vflip = 1;
+    Preferences w;
+    w.begin("cam", false);
+    w.putInt("vflip", 1);
+    w.putBool("vflipmig", true);
+    w.end();
+    Serial.println("[NVS] V Flip set to on (one-time migration).");
+  }
   Serial.println("[NVS] Camera settings loaded.");
+  if (DEBUG_PERF) {
+    Serial.printf("[NVS] bright %d contr %d sat %d ae %d wb %d fx %d hmirr %d vflip %d jpgq %d\n",
+                  camSettings.brightness, camSettings.contrast, camSettings.saturation,
+                  camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
+                  camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality);
+  }
 }
 
 void saveCameraSettings() {
@@ -44,22 +80,26 @@ void saveCameraSettings() {
   Serial.println("[NVS] Camera settings saved.");
 }
 
-void applySettings(sensor_t *s) {
+void applySettings(sensor_t *s, bool withEffect) {
   if (!s) return;
   s->set_brightness(s, camSettings.brightness);
   s->set_contrast(s, camSettings.contrast);
   s->set_saturation(s, camSettings.saturation);
   s->set_ae_level(s, camSettings.ae_level);
   s->set_wb_mode(s, camSettings.wb_mode);
-  s->set_special_effect(s, camSettings.special_effect);
   s->set_hmirror(s, camSettings.hmirror);
   s->set_vflip(s, camSettings.vflip);
+
+  // Image effect, written last: it shares the SDE enable byte with brightness,
+  // contrast and saturation (each driver call overwrites it).
+  const int fx = withEffect ? camSettings.special_effect : FX_NONE;
+  s->set_special_effect(s, FX_SENSOR_ID[constrain(fx, 0, FX_COUNT - 1)]);
 
   // OV2640 special effects (Sepia, tints, Gray, Negative) work by writing fixed
   // U/V values into the same SDE registers the boost below touches. Writing the
   // boost after set_special_effect() overwrites those targets and silently
   // neutralises the effect. Only boost saturation when FX is "None".
-  if (camSettings.special_effect == 0) {
+  if (FX_SENSOR_ID[constrain(fx, 0, FX_COUNT - 1)] == 0) {   // no sensor effect
     // Direct SDE writes via BPADDR(0x7C) / BPDATA(0x7D) on the DSP bank push
     // saturation past the esp-idf API ceiling (~0x68 at level +2).
     //   enable byte 0x00: bit0=sat+hue, bit1=sat boost, bit2=bright+contrast
@@ -102,8 +142,7 @@ void drawMenuMain() {
 // Text for a setting's value (row index i). `editing` matters for the action rows.
 static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   static const char* const wbLabels[] = { "Auto", "Sunny", "Cloud", "Office", "Home" };
-  static const char* const fxLabels[] = { "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia" };
-  const int vals[SETTINGS_COUNT] = {
+  const int vals[SETTINGS_ID_COUNT] = {
     camSettings.brightness, camSettings.contrast, camSettings.saturation,
     camSettings.ae_level, camSettings.wb_mode, camSettings.special_effect,
     camSettings.hmirror, camSettings.vflip, camSettings.jpeg_quality,
@@ -123,7 +162,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   } else if (i == 4) {
     snprintf(valBuf, n, "%s", wbLabels[constrain(v, 0, 4)]);
   } else if (i == 5) {
-    snprintf(valBuf, n, "%s", fxLabels[constrain(v, 0, 6)]);
+    snprintf(valBuf, n, "%s", FX_NAMES[constrain(v, 0, FX_COUNT - 1)]);
   } else if (i == 6 || i == 7 || i == 11) {   // Mirror, Flip, Light
     snprintf(valBuf, n, "%s", v ? "On" : "Off");
   } else if (i == 9 || i == 10) {
@@ -146,7 +185,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
 // Browse: tap a row (or turn + click). Edit: - / + buttons (or turn), OK in the header
 // or a tap on the name (or click) confirms, back cancels.
 void drawSettingsMenu() {
-  static const char* const names[SETTINGS_COUNT] = {
+  static const char* const names[SETTINGS_ID_COUNT] = {
     "Brightness", "Contrast", "Saturation", "AE Level",
     "White Balance", "Effect", "H Mirror", "V Flip", "Photo Quality",
     "TL Interval", "Rec Limit", "Flashlight", "Reset Counter",
@@ -171,7 +210,7 @@ void drawSettingsMenu() {
       else if (selected) tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, TFT_CYAN);
       else               tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, 0x2104);
 
-      tft.setFont(&fonts::FreeSansBold12pt7b);
+      uiFont(&fonts::FreeSansBold12pt7b);
       tft.setTextDatum(middle_left);
       tft.setTextColor(selected ? TFT_BLACK : TFT_WHITE);
       tft.drawString(names[i], r.x + 12, cy);
@@ -183,7 +222,7 @@ void drawSettingsMenu() {
         UiRect mn = settingsMinusRect(v), pl = settingsPlusRect(v);
         uiDrawSmallButton(mn, "-", TFT_BLACK, TFT_YELLOW);
         uiDrawSmallButton(pl, "+", TFT_BLACK, TFT_YELLOW);
-        tft.setFont(&fonts::FreeSansBold12pt7b);
+        uiFont(&fonts::FreeSansBold12pt7b);
         tft.setTextDatum(middle_center);
         tft.setTextColor(TFT_BLACK);
         tft.drawString(valBuf, (mn.x + mn.w + pl.x) / 2, cy);

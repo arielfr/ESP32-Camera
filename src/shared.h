@@ -82,6 +82,9 @@
 static constexpr int  PHOTO_QUALITY_LEVELS[] = { 12, 8, 4 };
 static constexpr int  PHOTO_QUALITY_COUNT    = 3;
 static constexpr const char *PHOTO_QUALITY_NAMES[] = { "Normal", "High", "Best" };
+// Typical HD photo size per level (measured, KB): the remaining-photos estimate
+// uses it until a photo has been taken at the current level.
+static constexpr int  PHOTO_QUALITY_EST_KB[] = { 30, 37, 59 };
 // Index of the level closest to a stored value (older firmware allowed 4..63).
 inline int photoQualityLevel(int q) {
   int best = 0;
@@ -90,15 +93,34 @@ inline int photoQualityLevel(int q) {
   return best;
 }
 #define IDLE_JPEG_QUALITY 0
+
+// Image effects (Settings > Effect and the viewfinder FX button), applied by the
+// sensor, on the preview and photos (not video). NVS "fx" holds the position in
+// this list (migrated once from the sensor id, see loadCameraSettings()).
+// Own tints written to the sensor's SDE registers were tried and dropped: on this
+// panel they could not be told apart from Gray.
+// The last ones are software effects (sw_effects.cpp), alone or on top of a
+// sensor effect; for now they are drawn on the preview only (not on the photo).
+enum { FX_NONE, FX_NEG, FX_GRAY, FX_SEPIA, FX_VIGNETTE, FX_GRAIN, FX_PIXEL, FX_OLD,
+       FX_SCANLINES, FX_LIGHT_LEAK, FX_DITHER, FX_COUNT };
+static constexpr const char *FX_NAMES[FX_COUNT] = {
+  "None", "Neg", "Gray", "Sepia", "Vignette", "Grain", "Pixel", "Old",
+  "Scanlines", "Light Leak", "GB Camera"   // GB Camera = FX_DITHER (1-bit ordered dither)
+};
+// esp32-camera set_special_effect() id applied under each one
+static constexpr int FX_SENSOR_ID[FX_COUNT] = { 0, 1, 2, 6, 0, 0, 0, 6, 0, 0, 0 };
+enum : uint8_t { SWFX_VIGNETTE = 1, SWFX_GRAIN = 2, SWFX_PIXEL = 4,
+                 SWFX_SCANLINES = 8, SWFX_LEAK = 16, SWFX_DITHER = 32 };
+static constexpr uint8_t FX_SOFTWARE[FX_COUNT] = {
+  0, 0, 0, 0, SWFX_VIGNETTE, SWFX_GRAIN, SWFX_PIXEL, SWFX_VIGNETTE | SWFX_GRAIN,
+  SWFX_SCANLINES, SWFX_LEAK, SWFX_DITHER
+};
 // While recording, draw the preview for 1 of every N frames (1 = every frame).
 // 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
 // 2 -> ~9 FPS at quality 12).
 #ifndef REC_PREVIEW_EVERY
 #define REC_PREVIEW_EVERY 3
 #endif
-
-// ================= FIRMWARE VERSION =================
-#define FIRMWARE_VERSION "v1.8"
 
 // ================= WIFI AP CONFIG =================
 // Defaults only: the active credentials live in NVS (see wifi_server.cpp).
@@ -141,11 +163,17 @@ inline int photoQualityLevel(int q) {
 
 // ================= BUFFER SIZES =================
 // Display double buffer (ping-pong): decouples capture from TFT rendering.
-// Separate sizes to reduce PSRAM usage: display needs 160KB (QVGA RGB565 = 150KB,
-// HD JPEG gallery < 160KB), but recorder only needs 80KB (HVGA JPEG @ q12 ≈ 15-25KB).
-#define DISP_BUF_SIZE      (160 * 1024)
+// The gallery also loads whole photo JPEGs into it: a plain HD photo is ~30-60 KB,
+// but one with a software effect is re-encoded and can be several hundred KB
+// (grain and dither compress badly), so it is 512 KB (was 160 KB: those photos
+// could not be opened). The recorder only needs 80KB (HVGA JPEG @ q12 ≈ 15-25KB).
+#define DISP_BUF_SIZE      (512 * 1024)
 #define REC_BUF_SIZE       (80 * 1024)
 #define REC_POOL_SIZE       3
+
+// ================= SD CARD =================
+// Free space kept in reserve: below it the card counts as full.
+#define SD_RESERVE_BYTES   (10ULL * 1024 * 1024)
 
 // ================= GALLERY =================
 #define GALLERY_MAX_FILES  2000
@@ -185,6 +213,20 @@ struct UiRect {
   int16_t x, y, w, h;
   bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
+// Bands above and below the preview (VF_IMG_Y = 40 px each). Top-left: photos
+// left on the card. Bottom: GRID, TIMER (self-timer) and FX (effect name) buttons
+// (idle only; while recording the bottom band shows the elapsed time).
+#define VF_BOT_BAND_Y   (VF_IMG_Y + UI_H)            // 280
+static constexpr UiRect VF_GRID_BTN  = { 4,   VF_BOT_BAND_Y + 3, 70,  34 };
+static constexpr UiRect VF_TIMER_BTN = { 80,  VF_BOT_BAND_Y + 3, 92,  34 };
+static constexpr UiRect VF_FX_BTN    = { 178, VF_BOT_BAND_Y + 3, 138, 34 };   // "Light Leak" = 120 px
+// The band is only 40 px tall, so the tap zones reach 24 px up into the preview
+// (which ignores taps): 64 px tall, each at least 77 px wide.
+static constexpr int VF_BAR_HIT_Y = VF_BOT_BAND_Y - 24, VF_BAR_HIT_H = SCREEN_H - VF_BOT_BAND_Y + 24;
+static constexpr UiRect VF_GRID_HIT  = { 0,   VF_BAR_HIT_Y, 77,        VF_BAR_HIT_H };
+static constexpr UiRect VF_TIMER_HIT = { 77,  VF_BAR_HIT_Y, 98,        VF_BAR_HIT_H };
+static constexpr UiRect VF_FX_HIT    = { 175, VF_BAR_HIT_Y, UI_W - 175, VF_BAR_HIT_H };
+
 #define UI_HEADER_H     56                                 // title bar with back button
 static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
 static constexpr UiRect UI_BACK_HIT = { 0, 0, 110, 60 };   // its (larger) tap zone
@@ -247,15 +289,21 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_COUNT  17
+#define SETTINGS_ID_COUNT 17   // setting ids 0..16 (names / values tables)
+#define SETTINGS_COUNT  15     // rows shown in Settings
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
+// Effect (5) and Self Timer (13) are not listed: they moved to the viewfinder's
+// bottom bar (FX / TIMER). Their ids and NVS keys are unchanged.
 #define SET_ID_PHOTO_Q   8
 #define SET_ID_TOUCH_CAL 16
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 14, 15, SET_ID_TOUCH_CAL
 };
+// Self-timer choices (seconds, 0 = off), cycled by the viewfinder TIMER button
+static constexpr int SELFTIMER_STEPS[] = { 0, 3, 5, 10 };
+static constexpr int SELFTIMER_STEP_COUNT = 4;
 inline int settingId(int row) { return SETTINGS_ORDER[row]; }
 inline int settingRow(int id) {
   for (int r = 0; r < SETTINGS_COUNT; r++) if (SETTINGS_ORDER[r] == id) return r;
@@ -322,7 +370,7 @@ struct CameraSettings {
   int wb_mode;             // 0=Auto 1=Sunny 2=Cloudy 3=Office 4=Home
   int special_effect;      // 0=None 1=Neg 2=Gray 3=Red 4=Green 5=Blue 6=Sepia
   int hmirror;             // 0/1      (default: 1)
-  int vflip;               // 0/1      (default: 0)
+  int vflip;               // 0/1      (default: 1, the camera is mounted upside down)
   int jpeg_quality;        // photos (HD + timelapse): one of PHOTO_QUALITY_LEVELS (default 4 = Best)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
@@ -350,6 +398,9 @@ extern int videoNumber;
 extern unsigned long recordingStartTime;
 extern File videoFile;
 extern TaskHandle_t taskDisplayHandle;
+extern TaskHandle_t sdMonitorHandle;
+extern std::atomic<uint32_t> sdFreeKB;        // free space on the card (taskSDMonitor)
+extern std::atomic<uint32_t> sdClusterBytes;  // FAT cluster size of the card
 
 // Display double buffer
 extern uint8_t *dispBuf[2];
@@ -410,12 +461,27 @@ void enterMenuMain();
 void exitMenuToIdle();
 void emergencyExitToIdle();
 void showTFTMessage(const char *msg, uint16_t color, int durationMs = 0);
+void sdRequestCheck();   // ask taskSDMonitor to try mounting the card now
+// Viewfinder bottom bar (taskInput: encoder in IDLE, touch via translateTouch)
+void vfToggleGrid();          // rule-of-thirds overlay on / off (saved in NVS)
+void vfCycleEffect(int dir);  // next (+1) / previous (-1) image effect (saved)
+void vfCycleTimer();          // self-timer Off -> 3 -> 5 -> 10 s (saved)
 
 // ================= FUNCTION PROTOTYPES — avi_writer.cpp =================
 void startAVI(File &file, int fps, int width, int height);
 bool writeAVIFrameFromBuf(File &file, uint8_t *buf, size_t len);
 bool writeAVIAudioChunk(File &file, uint8_t *buf, size_t bytes);
 void endAVI(File &file, int fps, int width, int height);
+// Crash safety: the path of the clip being recorded is kept in NVS until endAVI()
+// finishes it. If the power or the card goes first, recoverInterruptedVideo()
+// rebuilds its header and index from the chunks on the card (taskSDMonitor, when
+// the card is mounted). The recorder flushes the file every AVI_FLUSH_FRAMES.
+#define AVI_FLUSH_FRAMES 10
+void aviMarkRecording(const char *path);
+void aviClearRecording();
+void recoverInterruptedVideo();
+extern std::atomic<bool> aviRecoveryBusy;     // a clip is being repaired: don't record
+extern std::atomic<bool> aviRecoveryPending;  // endAVI() left a clip incomplete
 
 // ================= FUNCTION PROTOTYPES — wifi_server.cpp =================
 void startWiFiMode();
@@ -433,6 +499,10 @@ inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsI
 
 // ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
 void uiResetFont();
+// Selects a FreeSans font at text size 1. Use it instead of tft.setFont(): the
+// camera screen draws with setTextSize(2/3) on Font0, and a FreeSans font picked
+// up that scale (the menu header was drawn huge when coming from the viewfinder).
+inline void uiFont(const lgfx::IFont *f) { tft.setFont(f); tft.setTextSize(1); }
 // backSelected: the encoder cursor is on the back button (drawn highlighted)
 void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected = false);
 void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
@@ -449,9 +519,22 @@ void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t
 // No SPI access; thread-safe. dstStride = pixels per dst row (0 = dstW).
 void jpegViewInit();                               // once at boot (allocateBuffers)
 bool jpegDecodeScaled(const uint8_t *jpg, size_t len, uint16_t *dst, int dstW, int dstH, int dstStride = 0);
+// Full-resolution decode into dst (at most maxPixels); w / h get the image size.
+bool jpegDecodeFull(const uint8_t *jpg, size_t len, uint16_t *dst, size_t maxPixels, int &w, int &h);
 // Boot-allocated SCREEN_W x SCREEN_H output buffer for the full-screen viewers
 // (taskDisplay only: photo / video views, slideshow, playback).
 uint16_t *jpegViewBuffer();
+
+// ================= SOFTWARE EFFECTS — sw_effects.cpp =================
+// Applies FX_SOFTWARE flags in place to a strip of `rows` rows starting at row y0
+// of a w x fullH big-endian RGB565 image. No SPI, no allocation.
+void swEffectApply(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags);
+void swEffectBenchmark(uint16_t *buf);   // DEBUG_PERF, at boot: times each effect
+void swEffectInit();                     // once at boot (allocateBuffers): photo buffers
+// Applies software effect `flags` to an HD photo JPEG: decode, effect, encode.
+// On success *out points to the new JPEG (valid until the next call). No SPI.
+bool swEffectPhoto(const uint8_t *jpg, size_t len, uint8_t flags, int sensorQuality,
+                   const uint8_t **out, size_t *outLen);
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every
@@ -489,7 +572,8 @@ void runSlideshow();
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
 void loadCameraSettings();
 void saveCameraSettings();
-void applySettings(sensor_t *s);
+// withEffect = false: video, which is always recorded without the image effect.
+void applySettings(sensor_t *s, bool withEffect = true);
 void drawSettingsMenu();
 void drawMenuMain();
 

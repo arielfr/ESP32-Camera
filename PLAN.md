@@ -36,6 +36,7 @@
 - [x] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
+- [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---
@@ -228,3 +229,28 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 - [ ] Recorrer cada pantalla con touch (hecho) y con **encoder** (pendiente: el encoder y el shutter físico todavía no se cablearon). La SD sigue funcionando con el touch en el bus (TFT + SD + touch).
 - [x] FPS del viewfinder con el polling del touch activo (debería bajar muy poco).
 - [x] (No hizo falta) Ajustar umbrales en `touch_input.cpp` (`TOUCH_LONG_MS`, `TOUCH_SWIPE_MIN`, `TOUCH_MOVE_TOL`).
+
+## 9. Mejoras de robustez y del viewfinder — ✅ implementado (2026-11-28), sin probar en la placa
+Elegidas por el usuario de una lista de ideas.
+- [x] **Recuperar videos cortados.** Al empezar a grabar, la ruta del clip queda en NVS (`rec`/`open`); `endAVI()` la borra solo si el archivo quedó completo (`RIFF` + tamaño correcto). El recorder hace `flush()` cada `AVI_FLUSH_FRAMES` (10 ≈ 1 s) para que el tamaño llegue al directorio de la FAT. Al montar la SD (o después de un `endAVI()` incompleto), `recoverInterruptedVideo()` recorre los chunks `00dc`/`01wb`, corta el archivo después del último chunk entero (`truncate()` de la VFS) y lo cierra con `endAVI()`. Suelta el bus cada 128 chunks; mientras corre no se puede grabar ("FIXING LAST VIDEO"). Si no tiene frames, lo borra.
+- [x] **Monitor de SD sin tarjeta:** reintenta a los 3, 6, 12 y después cada 15 s (antes cada ~3 s, con el bus tomado ~600 ms). `sdRequestCheck()` fuerza un intento inmediato cuando se intenta sacar una foto, grabar o entrar a algo que necesita la SD.
+- [x] **Barra inferior del viewfinder** (banda negra de 40 px bajo el preview): **GRID** (grilla de tercios dibujada dentro del frame, NVS `cam`/`vfgrid`) y **FX: <efecto>** (recorre `special_effect`, el mismo setting que Settings → Effect). Las zonas de toque suben 24 px dentro del preview para llegar a 64 px. Girar el encoder en el viewfinder también cambia el efecto. Solo en idle; grabando, la banda sigue mostrando el tiempo.
+- [x] **Fotos restantes** arriba a la izquierda: espacio libre − 10 MB de reserva, dividido por (foto + miniatura), cada una redondeada al tamaño de cluster de la SD (leído con `f_getfree`). Usa el tamaño real de la última foto con esa calidad, si no la tabla medida (30/37/59 KB). Naranja con menos de 20.
+
+**A verificar en la placa:**
+- [ ] Grabar y cortar la energía a mitad de la grabación → al arrancar, el log muestra `[REC] Recovered …` y el video se reproduce (galería y VLC; duraciones de audio y video iguales, regla 10).
+- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD REMOVED`; al volver a ponerla, se recupera el clip.
+- [ ] FPS de grabación con el flush cada 1 s (`[REC] Actual FPS`, antes ~9,8).
+- [ ] Sin SD: el viewfinder queda en ~14,8 FPS salvo un tirón cada ~15 s. Al poner la SD y apretar el disparador, se monta enseguida (puede hacer falta un segundo toque).
+- [ ] GRID y FX con el dedo y con el encoder; que se recuerden tras reiniciar. Que el efecto se vea también en la foto HD.
+- [ ] Contador de fotos: valor razonable y que baje al sacar una foto. Log `[SD] Cluster size: …`.
+- [x] **Efectos** (2026-11-28): se probaron tonos propios (Vintage, Cyano, Cold, Noir, Faded) escribiendo los registros SDE del OV2640, pero en el panel no se distinguían de Gray, así que se quitaron. Quedan **None, Neg, Gray y Sepia**. NVS `fx` ahora guarda la posición en `FX_NAMES` (migración única `fxmig`: Sepia 6 → 3, los tintes Red/Green/Blue → None). Lección: `set_reg()` no sirve para el SDE (lee antes de escribir y la escritura no llega); hay que escribir con la secuencia del driver. Los efectos aplican al preview y a las fotos, **no al video** (`applySettings(s, false)`). El realce de saturación de "None" usa `set_reg()`: puede que nunca haya funcionado (sin verificar).
+- [ ] Probar en la placa: Neg, Gray y Sepia en el preview y en la foto HD, y que el video se grabe sin efecto.
+- [x] **Efectos por software** (2026-11-28, `sw_effects.cpp`): Vignette, Grain, Pixel (bloques 4×4, 6 niveles), Old (Sepia + viñeta + grano), Scanlines, Light Leak y GB Camera (dither 1-bit Bayer 4×4). Preview: por frame sobre el buffer RGB565. Foto HD: decodificar (JPEGDEC 1:1, ~0,87 s) → efecto (~0,7 s) → recomprimir con `fmt2jpg_cb` (2,2–4,2 s) → 400+ KB; si no entra en 512 KB se recomprime a calidad 60. `DISP_BUF_SIZE` pasó a 512 KB para que la galería abra esas fotos. Los tamaños (bloques, dither, grano, scanlines) se escalan ×4 en la foto para que se parezca al preview. El estimado de fotos restantes ignora las fotos con efecto.
+  - Medido (benchmark al boot con `DEBUG_PERF`, 320×240): Pixel 10, Scanlines 25, Vignette 52, Light Leak 54, GB Camera 58, Grain 63, Old 70 ms. El costo es el cálculo (un bucle trivial ya cuesta ~10 ms en el core 1); RAM interna, `-O2` e IRAM ganaron poco. Con buena luz bajan el preview de ~15 a ~8–10 FPS.
+  - [x] **Paso 2:** el efecto del preview corre en `taskFx` (core 0), en paralelo con el envío SPI del core 1 (antes estaba en `taskDisplay`, con el bus tomado). Sin tercer buffer: mientras `taskFx` trabaja, la captura descarta frames. Los buffers de `sw_effects.cpp` tienen mutex (preview y foto). El usuario lo probó con luz: OK (sin medición por serie). Pendiente opcional: abaratar el cálculo (tabla de ruido, sin bswap por píxel).
+- [x] Encabezados FreeSans gigantes al entrar desde el viewfinder (heredaban `setTextSize(2/3)`): todas las fuentes FreeSans pasan por `uiFont()`, que pone el tamaño en 1.
+  - [ ] Probar en la placa los 7 efectos en foto (tiempo, tamaño, que abran en galería, portal y slideshow).
+- [x] **Tiempo de video restante** (2026-11-28): a la derecha de la banda superior (punto rojo + `9h12m` / `45 min`), con el bitrate de la última grabación (tamaño / duración, clips de 5 s o más) o ~135 KB/s hasta la primera. El contador de fotos ahora dice `80.081 photos` (sin "left", por espacio). Sin verificar en la placa.
+- [x] **Tamaño de la SD** junto al estado en la columna (`SD 64GB`: GB decimales desde `SD.cardSize()`, como lo dice la tarjeta). Sin verificar en la placa.
+- [x] **Botón TMR** en la barra del viewfinder (Off → 3 → 5 → 10 s) y el botón de efecto muestra solo el nombre. Effect y Self Timer salieron de Settings (15 filas; ids 5 y 13 y sus claves NVS sin cambios, `SETTINGS_ID_COUNT` = 17). Sin verificar en la placa.

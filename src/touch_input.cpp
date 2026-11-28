@@ -304,9 +304,13 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
 
   switch (appState) {
     case STATE_IDLE:
-      // The shutter is handled in taskTouch; here only MENU (side column on the
-      // full-screen layout, bottom status bar otherwise).
+      // The shutter is handled in taskTouch; here MENU (side column) and the
+      // bottom bar: GRID toggles the overlay, TIMER cycles the self-timer,
+      // FX = encoder turn (next effect).
       if (tap && vfMenuHit(x, y)) emit(INPUT_ENC_CLICK);
+      else if (tap && VF_GRID_HIT.contains(x, y)) vfToggleGrid();
+      else if (tap && VF_TIMER_HIT.contains(x, y)) vfCycleTimer();
+      else if (tap && VF_FX_HIT.contains(x, y)) emit(INPUT_ENC_CW);
       break;
 
     case STATE_MENU_MAIN: {
@@ -442,12 +446,12 @@ static void calDrawTarget(int tx, int ty, int step) {
   if (!xSemaphoreTake(spiMutex, portMAX_DELAY)) return;
   tft.fillScreen(TFT_BLACK);
   tft.setTextDatum(middle_center);
-  tft.setFont(&fonts::FreeSansBold18pt7b);
+  uiFont(&fonts::FreeSansBold18pt7b);
   tft.setTextColor(TFT_ORANGE);
   tft.drawString("TOUCH CALIBRATION", SCREEN_W / 2, 120);
   char buf[32];
   snprintf(buf, sizeof(buf), "Tap the centre of the cross (%d/4)", step + 1);
-  tft.setFont(&fonts::FreeSans12pt7b);
+  uiFont(&fonts::FreeSans12pt7b);
   tft.setTextColor(TFT_WHITE);
   tft.drawString(buf, SCREEN_W / 2, 164);
   uiResetFont();
@@ -461,7 +465,7 @@ static void calDrawTarget(int tx, int ty, int step) {
 static void calMessage(const char *msg, uint16_t color) {
   if (!xSemaphoreTake(spiMutex, portMAX_DELAY)) return;
   tft.fillScreen(TFT_BLACK);
-  tft.setFont(&fonts::FreeSansBold24pt7b);
+  uiFont(&fonts::FreeSansBold24pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(color);
   tft.drawString(msg, SCREEN_W / 2, SCREEN_H / 2);

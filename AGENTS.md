@@ -33,6 +33,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
 | `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
 | `qr_render.cpp` | Pantalla WiFi: QR `WIFI:` para unirse a la red + QR de la URL del portal, con los datos en texto. |
+| `sw_effects.cpp` | Efectos por software (Vignette, Grain, Pixel, Old, Scanlines, Light Leak, GB Camera) sobre RGB565: por frame en el preview y, en la foto HD, decodificar → efecto → recomprimir (`swEffectPhoto`, buffers reservados en el boot). Los tamaños se escalan con el ancho de la imagen. |
 | `jpeg_view.cpp` | Decodificación JPEG rápida (JPEGDEC) a la escala nativa más cercana + escalado bilineal (`jpegDecodeScaled`), usada por la vista de foto, el slideshow, el reproductor y las miniaturas. No toca el bus SPI. |
 | `ui_widgets.cpp` | Componentes de UI para 480×320 (encabezado y botón atrás, tiles, botones, flechas) con fuentes FreeSans. |
 | `touch_input.cpp` | Touch XPT2046: tarea de polling, gestos, `translateTouch()` (gesto → eventos del encoder según la pantalla) y calibración en NVS. |
@@ -40,12 +41,13 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `DEBUG_PERF`; actualizalo si cambiás algo que afecte esos números), `models/` (STL de la carcasa del hardware original), `images/` (fotos de la carcasa y diagrama de conexiones del hardware original, ya no referenciados en el README) y `connections.fzz` (diagrama Fritzing del original). No son código.
 
 ## Arquitectura
-- **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input y monitor de SD en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
+- **Tareas FreeRTOS fijadas a núcleos** (se crean en `setup()`): captura y display en el core 1; recorder, input, monitor de SD y `taskFx` (efecto por software del preview) en el core 0. Prioridades y stacks: ver `xTaskCreatePinnedToCore` en `main.cpp`.
 - **Estado global:** `appState` (`enum AppState`). Todas las tareas actúan según el estado; el que lo cambia es el input.
 - **Input:** las ISRs, el polling del shutter y `taskTouch` generan `InputEvent` en `inputEventQueue`; `taskInput` los consume. La lógica de cada pantalla está en `handleNavEvent()` y solo entiende eventos del encoder: el touch se traduce con `translateTouch()` (que replica la geometría de cada layout; si cambiás un layout, actualizá sus zonas). Tocar el botón de disparo en pantalla actúa como el shutter físico (`touchShutterDown`); tocar el preview no hace nada.
-- **Video:** `taskCapture` → pool en PSRAM → `recFrameQueue` → `taskRecorder` escribe el AVI en la SD junto con el audio I2S. `recPoolFree` aplica backpressure.
-- **Display:** doble buffer ping-pong entre captura y display, coordinado con `std::atomic`.
-- **Pantalla:** todas las pantallas usan el panel completo de 480×320. La geometría (rectángulos `UiRect`, constantes `VF_*`, `*_BTN`, `*Rect()`) está en `shared.h` y la usan tanto el dibujo como `translateTouch()`, para que no se desincronicen. Los componentes comunes (encabezado con botón atrás, tiles, botones) están en `ui_widgets.cpp`. Botones de tamaño dedo (≥ ~60 px). Las pantallas de cámara tienen el preview de 320×240 a la izquierda y una columna de botones a la derecha; `taskDisplay` la redibuja al volver a la cámara desde otra pantalla.
+- **Video:** `taskCapture` → pool en PSRAM → `recFrameQueue` → `taskRecorder` escribe el AVI en la SD junto con el audio I2S. `recPoolFree` aplica backpressure. Un clip cortado (sin energía o sin SD) se repara al montar la SD (`recoverInterruptedVideo()`, con la marca en NVS `rec`/`open` y `flush()` periódico); si cambiás el formato del AVI, mantené la recuperación en línea.
+- **Display:** doble buffer ping-pong entre captura y display, coordinado con `std::atomic`. Con un efecto por software, la captura le pasa el frame a `taskFx` (`dispFxBusy`) y esa tarea lo publica al display.
+- **Fuentes:** para las FreeSans usar `uiFont()`, no `tft.setFont()`: pone el tamaño de texto en 1 (si no, heredan el `setTextSize` de otra pantalla).
+- **Pantalla:** todas las pantallas usan el panel completo de 480×320. La geometría (rectángulos `UiRect`, constantes `VF_*`, `*_BTN`, `*Rect()`) está en `shared.h` y la usan tanto el dibujo como `translateTouch()`, para que no se desincronicen. Los componentes comunes (encabezado con botón atrás, tiles, botones) están en `ui_widgets.cpp`. Botones de tamaño dedo (≥ ~60 px). Las pantallas de cámara tienen el preview de 320×240 a la izquierda (bandas de 40 px arriba: fotos restantes; abajo: GRID / FX o el tiempo de grabación) y una columna de botones a la derecha; `taskDisplay` la redibuja al volver a la cámara desde otra pantalla.
 
 ## Reglas que no hay que romper
 1. **TFT, SD y touch comparten el bus SPI.** Todo acceso a `SD.*`, `tft.*` o al touch desde una tarea va dentro de `spiMutex`. El touch se lee con el driver SPI de **Arduino** (el mismo de la SD), **no** con `Touch_XPT2046` de LovyanGFX: ese reescribe registros del bus y rompía las escrituras de la SD al grabar.
@@ -55,7 +57,7 @@ Otros: `docs/PERFORMANCE.md` (mediciones de performance y cómo repetirlas con `
 5. **Memoria:** los buffers grandes van en PSRAM (`ps_malloc`) y se reservan una vez en el boot. Nada de allocs grandes en los loops de las tareas.
 6. **Estado compartido entre núcleos:** usar `std::atomic` o primitivas FreeRTOS.
 7. **Agregar un estado:** sumarlo a `AppState` y manejarlo en `taskInput`, `taskDisplay` y `taskCapture`. El shutter corto siempre tiene que poder volver a IDLE (`emergencyExitToIdle`).
-8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_COUNT` (y `SETTINGS_ORDER`: los ids nuevos van al final; el orden en pantalla lo da esa tabla). Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
+8. **Agregar un setting:** campo en `CameraSettings`, load/save en NVS (`settings.cpp`), su fila en la UI y actualizar `SETTINGS_ID_COUNT` (ids) y `SETTINGS_COUNT` (filas visibles), y `SETTINGS_ORDER` (los ids nuevos van al final; el orden en pantalla lo da esa tabla; un id puede no tener fila, como Effect y Self Timer, que están en la barra del viewfinder). Las claves NVS tienen 15 caracteres o menos y no se renombran (romperían los settings guardados).
 9. **Agregar un ítem al menú principal:** actualizar `MENU_MAIN_ITEMS`.
 10. Si cambiás el formato de AVI o EXIF, mantené consistentes los offsets y tamaños, y verificá el archivo resultante (VLC, `exiftool`, MediaInfo).
 

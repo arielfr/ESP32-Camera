@@ -1,4 +1,6 @@
 #include "shared.h"
+#include <unistd.h>
+#include <errno.h>
 
 // ================= AVI WRITER GLOBALS =================
 // These are allocated once at boot in allocateBuffers() (main.cpp) and
@@ -14,7 +16,7 @@ uint8_t *avi_chunk_order = nullptr;  // 0=video, 1=audio — tracks actual file 
 int avi_total_chunks = 0;
 
 // ================= AVI WRITER =================
-void startAVI(File &file, int fps, int width, int height) {
+static void aviResetIndex() {
   avi_movi_size = 0;
   avi_total_frames = 0;
   avi_total_audio_chunks = 0;
@@ -27,7 +29,10 @@ void startAVI(File &file, int fps, int width, int height) {
   if (avi_frame_sizes) memset(avi_frame_sizes, 0, MAX_AVI_FRAMES * sizeof(uint32_t));
   if (avi_audio_sizes) memset(avi_audio_sizes, 0, MAX_AVI_FRAMES * sizeof(uint32_t));
   if (avi_chunk_order) memset(avi_chunk_order, 0, MAX_AVI_CHUNKS);
+}
 
+void startAVI(File &file, int fps, int width, int height) {
+  aviResetIndex();
   uint8_t zero_buf[AVI_HEADER_SIZE];
   memset(zero_buf, 0, AVI_HEADER_SIZE);
   file.write(zero_buf, AVI_HEADER_SIZE);
@@ -133,7 +138,7 @@ void endAVI(File &file, int fps, int width, int height) {
   // Contains metadata visible in media players: software, comment.
   file.seek(0, SeekEnd);
 
-  const char *infoSoftware = "Retro Cam firmware " FIRMWARE_VERSION;
+  const char *infoSoftware = "Retro Cam firmware";
   const char *infoComment  = "Retro Cam - XIAO ESP32-S3 Sense";
 
   // Each INFO sub-chunk: 4-byte tag + 4-byte size + string (null-terminated, padded to even)
@@ -350,5 +355,153 @@ void endAVI(File &file, int fps, int width, int height) {
   // AVI metadata arrays are intentionally kept alive (never freed).
   // They are boot-allocated and reused across sessions via memset in startAVI().
 
+  String path = file.path();
   file.close();
+
+  // Only a complete file clears the crash-recovery mark. If the card was pulled,
+  // the writes above failed silently: keep the mark so the clip is repaired when
+  // the card comes back.
+  bool complete = false;
+  File chk = SD.open(path.c_str(), FILE_READ);
+  if (chk) {
+    uint8_t h[8];
+    uint32_t riff = 0;
+    if (chk.read(h, 8) == 8 && memcmp(h, "RIFF", 4) == 0) {
+      memcpy(&riff, h + 4, 4);
+      complete = (riff + 8 == chk.size());
+    }
+    chk.close();
+  }
+  if (complete) aviClearRecording();
+  else {
+    Serial.printf("[REC] %s is incomplete, left for recovery\n", path.c_str());
+    aviRecoveryPending = true;   // taskSDMonitor retries once the card answers again
+  }
+}
+
+// ================= CRASH RECOVERY =================
+// NVS namespace "rec", key "open": path of the clip being recorded.
+void aviMarkRecording(const char *path) {
+  Preferences p;
+  p.begin("rec", false);
+  p.putString("open", path);
+  p.end();
+}
+
+void aviClearRecording() {
+  Preferences p;
+  p.begin("rec", false);
+  p.remove("open");
+  p.end();
+}
+
+std::atomic<bool> aviRecoveryBusy{false};
+std::atomic<bool> aviRecoveryPending{false};
+
+// Rebuilds an interrupted clip: walks the 00dc / 01wb chunks after the (still
+// zeroed) header while they fit in the file, cuts the file after the last whole
+// chunk and finishes it with endAVI(), as if the recording had been stopped
+// there. The recorder flushes every AVI_FLUSH_FRAMES frames, so at most about
+// one second is lost. Runs in taskSDMonitor while nothing records (it uses the
+// recorder's index arrays; aviRecoveryBusy blocks a new recording meanwhile).
+void recoverInterruptedVideo() {
+  char path[GALLERY_NAME_LEN] = "";
+  {
+    Preferences p;
+    p.begin("rec", true);
+    p.getString("open", path, sizeof(path));
+    p.end();
+  }
+  if (path[0] != '/') return;
+  // Busy first, then the state check: a recording cannot start in between
+  aviRecoveryBusy = true;
+  if (appState == STATE_RECORDING || appState == STATE_STOPPING) { aviRecoveryBusy = false; return; }
+
+  const uint32_t t0 = millis();
+  Serial.printf("[REC] Recovering interrupted clip %s\n", path);
+
+  xSemaphoreTake(spiMutex, portMAX_DELAY);
+  File f = SD.open(path, FILE_READ);
+  if (!f) {
+    // Forget the clip only if the card answers and the file is really gone;
+    // with no card, keep the mark for the next mount.
+    const bool gone = SD.totalBytes() > 0 && !SD.exists(path);
+    xSemaphoreGive(spiMutex);
+    Serial.printf("[REC] Clip %s\n", gone ? "not found, nothing to recover" : "unreadable (no card?), will retry");
+    if (gone) aviClearRecording();
+    aviRecoveryBusy = false;
+    return;
+  }
+  const uint32_t size = f.size();
+  uint8_t h[8] = {0};
+  f.read(h, 8);
+  uint32_t riff = 0;
+  memcpy(&riff, h + 4, 4);
+  if (memcmp(h, "RIFF", 4) == 0 && riff + 8 == size) {
+    // Finished after all (e.g. power lost right after endAVI)
+    f.close();
+    xSemaphoreGive(spiMutex);
+    Serial.println("[REC] Clip is already complete");
+    aviClearRecording();
+    aviRecoveryBusy = false;
+    return;
+  }
+
+  aviResetIndex();
+  uint32_t pos = AVI_HEADER_SIZE;
+  int sinceYield = 0;
+  while (pos + 8 <= size) {
+    uint8_t ch[8];
+    if (!f.seek(pos) || f.read(ch, 8) != 8) break;
+    uint32_t len;
+    memcpy(&len, ch + 4, 4);
+    const bool video = memcmp(ch, "00dc", 4) == 0, audio = memcmp(ch, "01wb", 4) == 0;
+    if ((!video && !audio) || len > REC_BUF_SIZE + 4 || pos + 8 + len > size) break;
+    if (avi_total_chunks >= MAX_AVI_CHUNKS) break;
+    if (video) {
+      if (avi_total_frames >= MAX_AVI_FRAMES) break;
+      avi_frame_sizes[avi_total_frames++] = len;
+      avi_chunk_order[avi_total_chunks++] = 0;
+    } else {
+      if (avi_total_audio_chunks >= MAX_AVI_FRAMES) break;
+      avi_audio_sizes[avi_total_audio_chunks++] = len;
+      avi_audio_bytes += len;
+      avi_chunk_order[avi_total_chunks++] = 1;
+    }
+    avi_movi_size += len + 8;
+    pos += 8 + len;
+    // Long clips have thousands of chunks: let the viewfinder use the bus
+    if (++sinceYield >= 128) {
+      sinceYield = 0;
+      xSemaphoreGive(spiMutex);
+      vTaskDelay(pdMS_TO_TICKS(2));
+      xSemaphoreTake(spiMutex, portMAX_DELAY);
+    }
+  }
+  f.close();
+
+  if (avi_total_frames == 0) {
+    SD.remove(path);
+    xSemaphoreGive(spiMutex);
+    Serial.println("[REC] No frames in the clip, removed it");
+    aviClearRecording();
+    aviRecoveryBusy = false;
+    return;
+  }
+
+  // Cut the partial chunk at the end (FatFs truncate through the VFS: the
+  // Arduino File API has none). "/sd" is the SD library's mount point.
+  String full = String("/sd") + path;
+  if (pos < size && truncate(full.c_str(), pos) != 0) {
+    Serial.printf("[REC] truncate failed (errno %d); index written after the tail\n", errno);
+  }
+  // endAVI() appends INFO + idx1 at the end and fills the header, and clears the
+  // mark once the file checks out. Fallback rate if there is no audio: TARGET_FPS.
+  avi_start_time = millis() - (unsigned long)avi_total_frames * 1000 / TARGET_FPS;
+  f = SD.open(path, "r+");
+  if (f) endAVI(f, TARGET_FPS, 480, 320);
+  xSemaphoreGive(spiMutex);
+  Serial.printf("[REC] Recovered %s: %d frames, %d audio chunks, %lu ms\n", path,
+                avi_total_frames, avi_total_audio_chunks, (unsigned long)(millis() - t0));
+  aviRecoveryBusy = false;
 }
