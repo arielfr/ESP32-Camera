@@ -102,6 +102,19 @@ void setup() {
   delay(1000);
 #endif
 
+  // Why did we (re)boot? Brownouts (e.g. WiFi TX peaks on a weak 3.3 V rail) and
+  // panics otherwise leave no trace once USB serial reconnects.
+  {
+    static const char* const reasons[] = {
+      "unknown", "power-on", "external pin", "software", "panic", "interrupt WDT",
+      "task WDT", "other WDT", "deep sleep", "BROWNOUT", "SDIO", "USB", "JTAG",
+      "efuse", "POWER GLITCH", "CPU lockup"
+    };  // order of esp_reset_reason_t
+    esp_reset_reason_t r = esp_reset_reason();
+    Serial.printf("[BOOT] Reset reason: %s (%d)\n",
+                  (r >= 0 && r < (int)(sizeof(reasons) / sizeof(reasons[0]))) ? reasons[r] : "?", (int)r);
+  }
+
   WiFi.mode(WIFI_OFF);
   esp_bt_controller_disable();
 
