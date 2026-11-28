@@ -221,7 +221,7 @@ void drawSettingsMenu() {
         snprintf(valBuf, sizeof(valBuf), "%s", editing ? (vals[i] ? "YES" : "No") : "Defaults");
       } else if (i == 16) {
         // Touch calibration — action row, runs on click
-        snprintf(valBuf, sizeof(valBuf), "%s", HAS_TOUCH ? "Run" : "N/A");
+        snprintf(valBuf, sizeof(valBuf), "%s", "Run");
       } else if (i == 4) {
         snprintf(valBuf, sizeof(valBuf), "%s", wbLabels[constrain(vals[i], 0, 4)]);
       } else if (i == 5) {
@@ -250,7 +250,7 @@ void drawSettingsMenu() {
       tft.setTextColor((selected || editing) ? TFT_BLACK : TFT_GREEN);
       tft.drawString(valBuf, 310, y + 11);
 
-      if (editing && HAS_TOUCH) {
+      if (editing) {
         // Touch hint: left third of the row = -, right third = +, middle = OK
         tft.setTextDatum(middle_center);
         tft.setTextSize(2);

@@ -184,7 +184,7 @@ void setup() {
   xTaskCreatePinnedToCore(taskInput, "Input", 6144, NULL, 2, NULL, 0);  // 6 KB: also runs touch calibration
 
   // Touch panel (ILI9488 build only): polls the XPT2046 and feeds inputEventQueue
-  if (HAS_TOUCH) initTouch();
+  initTouch();
 
   // Task: AVI Recorder / SD Writer (Core 0, Priority 4)
   xTaskCreatePinnedToCore(taskRecorder, "Recorder", 8192, NULL, 4, NULL, 0);
@@ -240,14 +240,18 @@ std::atomic<bool> uiFullScreen{false};
 static std::atomic<bool> vfPanelDirty{false};  // button column needs a full redraw
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
 
-// Screens drawn on the whole panel (VF_FULLSCREEN builds). Everything else uses
-// the centred UI_W x UI_H window until it gets its own large layout.
-static bool isCameraScreen(AppState s) {
+// Screens drawn on the whole 480x320 panel. The rest still use the centred
+// UI_W x UI_H window; add each screen here once its layout uses SCREEN_W/H.
+bool isFullScreenState(AppState s) {
   return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
 }
 
+void applyLayoutForState(AppState s) {
+  bool full = isFullScreenState(s);
+  if (full != uiFullScreen.load()) applyUiLayout(full);
+}
+
 void applyUiLayout(bool full) {
-  if (!VF_FULLSCREEN) return;
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     // Clear the whole panel in full mode first, so no border is left behind
     tft.setFullScreen(true);
@@ -791,7 +795,7 @@ static void handleNavEvent(const InputEvent &ev) {
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
         } else if (ev.type == INPUT_ENC_CLICK && settingsIndex == 16) {
           // Touch calibration (index 16) — runs immediately, no edit mode
-          if (HAS_TOUCH) runTouchCalibration();
+          runTouchCalibration();
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
         } else if (ev.type == INPUT_ENC_CLICK) {
@@ -1464,12 +1468,9 @@ static void taskDisplay(void *pvParameters) {
     // wait for a new frame notification (200ms timeout for FPS update even if no frames)
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
 
-    // Camera screens use the whole panel, the rest the 320x240 window. Switching
-    // here, before anything is drawn, keeps every screen in a consistent layout.
-    if (VF_FULLSCREEN) {
-      bool wantFull = isCameraScreen(appState);
-      if (wantFull != uiFullScreen.load()) applyUiLayout(wantFull);
-    }
+    // Redesigned screens use the whole panel, the rest the 320x240 window.
+    // Switching here, before anything is drawn, keeps every screen consistent.
+    applyLayoutForState(appState);
 
     // Don't render during photo/stopping/wifi — let notifications stay on screen
     if (appState == STATE_PHOTO || appState == STATE_STOPPING || appState == STATE_WIFI_MODE) {
@@ -1534,13 +1535,12 @@ static void taskDisplay(void *pvParameters) {
 
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.startWrite();
-      const bool full = uiFullScreen.load();
       const bool rec  = (appState == STATE_RECORDING);
       const int ox = vfOriginX(), oy = vfOriginY();
 
       // Full-screen layout: (re)draw the button column when it is new or the
       // recording state flips (shutter <-> stop, MENU dimmed while recording).
-      if (full && (vfPanelDirty.exchange(false) || rec != vfPanelRec)) {
+      if (vfPanelDirty.exchange(false) || rec != vfPanelRec) {
         vfPanelRec = rec;
         drawVfSidePanel(rec);
         drawVfStatus(fps, rec);
@@ -1549,36 +1549,15 @@ static void taskDisplay(void *pvParameters) {
       if (rec) {
         tft.drawJpg(dispBuf[rs], dispLen[rs], ox + 80, oy + 80, 0, 0, 0, 0, 0.25f);
 
-        if (full) {
-          // REC dot + elapsed time in the button column; 4 Hz is enough for the
-          // blink and the seconds, and keeps SPI time for the preview.
-          static uint32_t lastRecStatus = 0;
-          uint32_t m = millis();
-          if (m - lastRecStatus >= 250) { lastRecStatus = m; drawVfStatus(fps, true); }
-        } else {
-          // blinking REC icon
-          if ((millis() / 500) % 2 == 0) tft.fillCircle(16, 16, 6, TFT_RED);
-          else tft.fillCircle(16, 16, 6, TFT_BLACK);
-
-          // recording duration
-          unsigned long elapsed = (millis() - recordingStartTime) / 1000;
-          char timeStr[12];
-          snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", (int)(elapsed / 3600), (int)((elapsed % 3600) / 60), (int)(elapsed % 60));
-          tft.setTextSize(2);
-          tft.setTextColor(TFT_WHITE, TFT_BLACK);
-          tft.setCursor(30, 6);
-          tft.print(timeStr);
-        }
-      }
-      else if (full) {
-        // idle, full-screen: the whole 320x240 frame in one transfer (no status bar on top)
-        tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
+        // REC dot + elapsed time in the button column; 4 Hz is enough for the
+        // blink and the seconds, and keeps SPI time for the preview.
+        static uint32_t lastRecStatus = 0;
+        uint32_t m = millis();
+        if (m - lastRecStatus >= 250) { lastRecStatus = m; drawVfStatus(fps, true); }
       }
       else {
-        // idle: RGB565 preview (bottom 24 rows are covered by the status bar)
-        for (int y = 0; y < 216; y++) {
-          tft.pushImage(0, y, 320, 1, (uint16_t *)(dispBuf[rs] + y * 320 * 2));
-        }
+        // idle: the whole 320x240 frame in one transfer
+        tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
       }
 
       tft.endWrite();
@@ -1599,46 +1578,13 @@ static void taskDisplay(void *pvParameters) {
   }
 }
 
-// Draws the persistent bottom status bar (FPS + version + SD indicator).
-// Called from taskDisplay whenever the 1-second FPS window elapses.
+// Refreshes the status block of the camera button column (FPS, SD, version).
+// Called from taskDisplay whenever the 1-second FPS window elapses; while
+// recording the block is refreshed from the render path instead.
 static void drawStatusBar(float fps) {
+  if (appState == STATE_RECORDING || !uiFullScreen.load()) return;
   if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(10))) return;
-
-  if (uiFullScreen.load()) {
-    // Full-screen layout: status lives in the button column (recording updates it per frame)
-    if (appState != STATE_RECORDING) drawVfStatus(fps, false);
-    xSemaphoreGive(spiMutex);
-    return;
-  }
-
-  tft.fillRect(0, 216, 320, 24, TFT_BLACK);
-
-  // FPS — left side
-  tft.setTextSize(2);
-  tft.setCursor(8, 220);
-  tft.setTextColor(TFT_GREEN);
-  tft.printf("FPS: %.1f", fps);
-
-  // Firmware version — right-center
-  tft.setTextSize(1);
-  tft.setTextColor(0x4208);  // dim grey (RGB565)
-  tft.setCursor(218, 224);
-  tft.print(FIRMWARE_VERSION);
-
-  // Touch: tapping the status bar opens the menu, so label it
-  if (HAS_TOUCH) {
-    tft.drawRoundRect(140, 218, 60, 20, 4, 0x4208);
-    tft.setTextColor(TFT_WHITE);
-    tft.setCursor(146, 221);
-    tft.print("MENU");
-  }
-
-  // SD status dot — far right
-  if (globalSDState.isMounted && !globalSDState.isFull)
-    tft.fillCircle(308, 228, 5, TFT_GREEN);
-  else
-    tft.fillCircle(308, 228, 5, TFT_RED);
-
+  drawVfStatus(fps, false);
   xSemaphoreGive(spiMutex);
 }
 
@@ -2254,7 +2200,7 @@ static void runSelfTimerCountdown() {
 
   // Back to the camera layout first: savePhotoHighRes() draws "HOLD ON" right
   // away, and a later layout switch would clear it.
-  if (VF_FULLSCREEN) applyUiLayout(true);
+  applyLayoutForState(STATE_IDLE);
 
   // Return to IDLE then fire photo event.
   // savePhotoHighRes() sets STATE_PHOTO itself; IDLE here lets taskCapture proceed.
@@ -2275,11 +2221,10 @@ void enterMenuMain() {
   vTaskDelay(pdMS_TO_TICKS(150));
   esp_camera_deinit();
   Serial.println("[MENU] Camera deinited for menu");
-  if (VF_FULLSCREEN) {
-    // Switch to the 320x240 window now (it also clears the panel): code running
-    // right after this, e.g. the calibration shortcut, draws in window coordinates.
-    applyUiLayout(false);
-  } else if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+  // Switch to the menu's layout now: code running right after this (e.g. the
+  // calibration shortcut) draws immediately. Clear in case the layout is the same.
+  applyLayoutForState(STATE_MENU_MAIN);
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     xSemaphoreGive(spiMutex);
   }

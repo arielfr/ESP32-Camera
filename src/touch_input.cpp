@@ -116,7 +116,7 @@ static inline bool inVfMenu(int x, int y) {
 // The "MENU" target of the camera screen in the current layout
 static bool onMenuButton(int x, int y) {
   if (appState != STATE_IDLE || !insideUi(x, y)) return false;
-  return uiFullScreen.load() ? inVfMenu(x, y) : y >= 216;
+  return inVfMenu(x, y);
 }
 
 static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
@@ -128,12 +128,7 @@ static void sendTouchEvent(InputEventType t, int16_t x = 0, int16_t y = 0) {
 static bool isShutterTouch(int x, int y) {
   AppState st = appState;
   if (st == STATE_SELFTIMER_COUNTDOWN) return true;  // anywhere cancels
-  if (uiFullScreen.load()) {
-    return (st == STATE_IDLE || st == STATE_RECORDING) && inVfShutter(x, y);
-  }
-  if (st == STATE_RECORDING) return true;
-  // IDLE: the viewfinder area; the bottom status bar (y >= 216) opens the menu.
-  return st == STATE_IDLE && insideUi(x, y) && y < 216;
+  return (st == STATE_IDLE || st == STATE_RECORDING) && inVfShutter(x, y);
 }
 
 // ================= TASK: TOUCH (Core 0, Priority 2) =================
@@ -219,7 +214,6 @@ void initTouch() {
 // Top-left "<" button on menu screens. Its tap zone (x < 48, y < 30) is handled
 // in translateTouch; drawing it is only a visual hint. Caller holds spiMutex.
 void drawTouchBackButton() {
-  if (!HAS_TOUCH) return;
   textdatum_t oldDatum = tft.getTextDatum();
   float oldSize = tft.getTextSizeX();
   tft.drawRoundRect(4, 4, 40, 22, 4, 0x7BEF);
@@ -266,7 +260,7 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
     case STATE_IDLE:
       // The shutter is handled in taskTouch; here only MENU (side column on the
       // full-screen layout, bottom status bar otherwise).
-      if (tap && (uiFullScreen.load() ? inVfMenu(x, y) : y >= 216)) emit(INPUT_ENC_CLICK);
+      if (tap && inVfMenu(x, y)) emit(INPUT_ENC_CLICK);
       break;
 
     case STATE_MENU_MAIN: {
@@ -488,7 +482,6 @@ static bool fitAxis(const float *rx, const float *ry, const float *v, int n, flo
 }
 
 void runTouchCalibration() {
-  if (!HAS_TOUCH) return;
   if (uiFullScreen.load()) applyUiLayout(false);  // targets are in window coordinates
   touchPaused = true;
   vTaskDelay(pdMS_TO_TICKS(2 * TOUCH_POLL_MS));  // let taskTouch see the flag

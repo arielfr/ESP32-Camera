@@ -131,12 +131,9 @@
 #define THUMB_H            52
 
 // ================= VIEWFINDER LAYOUT =================
-// On panels wider than the UI canvas (ILI9488 480x320) the camera screens use the
-// whole panel: the 320x240 preview on the left, vertically centred, and a column
-// of finger-sized touch buttons on the right. Other screens still use the centred
-// UI_W x UI_H window (see applyUiLayout). On the ST7789 (320x240) nothing changes.
+// Camera screens use the whole panel: the 320x240 preview on the left, vertically
+// centred, and a column of finger-sized touch buttons on the right.
 // Drawing (main.cpp) and touch hit-testing (touch_input.cpp) share these values.
-#define VF_FULLSCREEN   (SCREEN_W > UI_W)
 #define VF_IMG_X        0
 #define VF_IMG_Y        ((SCREEN_H - UI_H) / 2)      // 40 on the ILI9488
 #define VF_PANEL_X      UI_W                         // right-hand button column
@@ -316,9 +313,11 @@ void loadWiFiCredentials(String &ssid, String &pass);
 void resetWiFiCredentials();
 
 // ================= UI LAYOUT — main.cpp =================
-// True while the whole panel is the drawing area (camera screens on the ILI9488).
+// True while the whole panel is the drawing area (redesigned screens).
 extern std::atomic<bool> uiFullScreen;
-void applyUiLayout(bool full);  // switches and clears the panel; takes spiMutex
+void applyUiLayout(bool full);           // switches and clears the panel; takes spiMutex
+bool isFullScreenState(AppState s);      // does this screen use the 480x320 layout?
+void applyLayoutForState(AppState s);    // applyUiLayout() for that screen, if it changes
 // Origin of the camera preview in the active coordinate system (for overlays).
 inline int vfOriginX() { return uiFullScreen.load() ? VF_IMG_X : 0; }
 inline int vfOriginY() { return uiFullScreen.load() ? VF_IMG_Y : 0; }

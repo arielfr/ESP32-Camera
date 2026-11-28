@@ -1,6 +1,6 @@
 # XIAO ESP32-S3 Sense Retro Camera
 
-A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Sense. Captures high-resolution photos and MJPEG/PCM audio video, with a live viewfinder on a 2.0" TFT display. Features a full encoder-driven menu system with on-device gallery (including video thumbnail previews), camera settings, self-timer countdown, timelapse mode, photo slideshow, and a tabbed wireless file manager. Modular codebase with a multi-task FreeRTOS architecture for robust, concurrent operation.
+A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Sense. Captures high-resolution photos and MJPEG/PCM audio video, with a live viewfinder on a 3.5" ILI9488 touch display (480×320). Features a menu system driven by the rotary encoder and/or the touch screen, with on-device gallery (including video thumbnail previews), camera settings, self-timer countdown, timelapse mode, photo slideshow, and a tabbed wireless file manager. Modular codebase with a multi-task FreeRTOS architecture for robust, concurrent operation.
 
 ---
 
@@ -45,7 +45,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 | Component | Part |
 |---|---|
 | Microcontroller | Seeed Studio XIAO ESP32-S3 Sense (OV2640 + SD card expansion) |
-| Display | 2.0" TFT LCD — ST7789VW, 240×320, SPI |
+| Display | 3.5" TFT LCD — ILI9488, 320×480, SPI, with XPT2046 resistive touch (Hosyond / MSP3520 style) |
 | Rotary Encoder | EC11 with push button (CLK: GPIO 6, DT: GPIO 43, SW: GPIO 44) |
 | Shutter button | 1× tactile button (GPIO 5 to GND) |
 | LED Flashlights | 2× 5mm white LEDs with 100Ω resistor (GPIO 4) |
@@ -58,23 +58,10 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 
 <div align="center">
   <img src="images/connections.png" width="600" alt="Connection Diagram">
+  <br><em>The diagram shows the original 2.0" ST7789 display; for the ILI9488 + touch wiring see the next section.</em>
   <br><br>
   <table>
     <tr>
-      <td valign="top" align="center">
-        <h3>TFT Display (ST7789VW)</h3>
-        <table>
-          <tr><th>TFT Pin</th><th>GPIO</th></tr>
-          <tr><td>GND</td><td>GND</td></tr>
-          <tr><td>VCC</td><td>3.3 V</td></tr>
-          <tr><td>SCL (SCK)</td><td>GPIO 7</td></tr>
-          <tr><td>SDA (MOSI)</td><td>GPIO 9</td></tr>
-          <tr><td>RESET</td><td>GPIO 3</td></tr>
-          <tr><td>DC</td><td>GPIO 2</td></tr>
-          <tr><td>CS</td><td>GPIO 1</td></tr>
-        </table>
-      </td>
-      <td width="20"></td>
       <td valign="top" align="center">
         <h3>Buttons & Control</h3>
         <table>
@@ -87,7 +74,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
           <tr><td>SD Card CS</td><td>GPIO 21</td></tr>
           <tr><td>Mic CLK (PDM)</td><td>GPIO 42</td></tr>
           <tr><td>Mic DATA (PDM)</td><td>GPIO 41</td></tr>
-          <tr><td colspan="2"><em>TFT and SD share SPI2_HOST (MISO: GPIO 8)</em></td></tr>
+          <tr><td colspan="2"><em>TFT, touch and SD share SPI2_HOST (MISO: GPIO 8)</em></td></tr>
         </table>
       </td>
     </tr>
@@ -96,9 +83,9 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 
 ---
 
-## Alternative Display: 3.5" ILI9488 (320×480, SPI)
+## Display: 3.5" ILI9488 (320×480, SPI) + touch
 
-The firmware also supports the common 3.5" ILI9488 SPI module (e.g. Hosyond / MSP3520, with XPT2046 touch and its own SD slot). Select it at build time with the `ili9488` PlatformIO environment (default); the original 2.0" ST7789 is the `st7789` environment. All display-specific code lives in `src/display_config.h`.
+This fork targets the common 3.5" ILI9488 SPI module (e.g. Hosyond / MSP3520, with XPT2046 touch and its own SD slot). The original 2.0" ST7789 build is available in the upstream repository ([barkinsarikartal/ESP32-Camera](https://github.com/barkinsarikartal/ESP32-Camera)). All display-specific code lives in `src/display_config.h`.
 
 For now the UI keeps its 320×240 layout, drawn in a window centred on the 480×320 screen (black border).
 
@@ -144,7 +131,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 |---|---|
 | [`box_final.stl`](models/box_final.stl) | Main body / enclosure box |
 | [`cam_final.stl`](models/cam_final.stl) | Front camera mount |
-| [`2inc_tft_final.stl`](models/2inc_tft_final.stl) | Rear TFT display frame (2.0" ST7789) |
+| [`2inc_tft_final.stl`](models/2inc_tft_final.stl) | Rear TFT display frame (2.0" ST7789, original hardware; does not fit the 3.5" module) |
 
 **Assembly hardware:** 8× M3×5.75 brass heat-set inserts + 8× M3×5 screws.
 
@@ -175,7 +162,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 
 1. Install **Visual Studio Code** with the PlatformIO extension
 2. Clone / open this folder in VS Code
-3. Pick the environment for your display in the status bar: `ili9488` (3.5", default) or `st7789` (2.0")
+3. The only environment is `ili9488` (selected by default)
 4. **Build:** `PlatformIO: Build` (CLI: `pio run -e ili9488`)
 5. **Upload:** Connect XIAO via USB-C → `PlatformIO: Upload` (CLI: `pio run -e ili9488 -t upload`)
 6. **Monitor:** Serial monitor at **115200 baud**
@@ -283,7 +270,7 @@ The enclosure is fully 3D-printable. STL files for the camera case are included 
 | File | Responsibility |
 |---|---|
 | `shared.h` | Common includes, defines, structs, enums, extern declarations, prototypes |
-| `display_config.h` | Display selection (ST7789 / ILI9488): TFT and touch pins, LGFX class, screen/UI geometry |
+| `display_config.h` | ILI9488 + XPT2046: TFT and touch pins, LGFX class, screen geometry, full-screen / legacy-window switch |
 | `touch_input.cpp` | Touch (XPT2046): polling task, gestures, mapping to encoder events per screen, calibration |
 | `main.cpp` | setup/loop, FreeRTOS tasks (capture, display, recorder, input, SD monitor), ISRs, camera/mic init |
 | `avi_writer.cpp` | AVI file creation: startAVI, writeAVIFrameFromBuf, writeAVIAudioChunk, endAVI |

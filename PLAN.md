@@ -96,7 +96,15 @@ Primero solo la pantalla; el touch va en el punto 8.
   - Uso: `pio run -e ili9488 -t upload`, o elegir el entorno en la barra de VS Code. `default_envs` define cuál se usa si no se indica ninguno.
   - En el código, los `#if` quedan concentrados en **un solo archivo** (p. ej. `src/display_config.h`): la clase LGFX de cada panel, más constantes de layout (`SCREEN_W`, `SCREEN_H`, offsets, tamaños). El resto del código usa esas constantes, sin `#if` desparramados. Solo se agregan `#if` puntuales donde un layout cambie de verdad.
 - [x] Estrategia de layout: **A primero** (que funcione) e iterar después.
-- [ ] (Iteración B) Elegir la estrategia del viewfinder y rehacer los layouts para 480×320 usando `SCREEN_W/H`.
+- [x] **Solo ILI9488** (2026-11-28): se quitó el entorno `st7789` y su código; el hardware original queda en el repo de origen.
+- [ ] (Iteración B) Rediseño a 480×320, pantalla por pantalla, con botones de tamaño dedo:
+  - [x] Viewfinder (2026-11-28): preview 320×240 1:1 a la izquierda + columna de 160 px con estado (FPS / REC, SD, versión), disparo grande y MENU. Tocar el preview no hace nada. Sigue en ~11 FPS. Probado en la placa.
+  - [ ] Menú principal.
+  - [ ] Galería: selector, grilla, detalle de foto y video, confirmación de borrado.
+  - [ ] Settings (y la advertencia de Reset Counter).
+  - [ ] WiFi / QR (con el segundo QR de la URL, punto 3c).
+  - [ ] Timelapse, slideshow, self-timer, reproducción de video, calibración, mensajes, arranque.
+  - [ ] Al terminar: quitar la ventana de 320×240 (`setFullScreen(false)`, `UI_OFF_*`).
 
 ## 2. Versiones (`platformio.ini`)
 Estrategia acordada: **arrancar con las versiones más nuevas** y bajar solo si algo no compila o no funciona. Fijar la combinación que funcione.
@@ -176,7 +184,7 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 **Decisiones:**
 - [x] Encoder y touch **a la vez**. Para tener `T_CS` se liberó **GPIO 3**: el RESET del ILI9488 va a 3.3 V y la pantalla se resetea por software (SWRESET + init de nuevo en `initDisplay()`). `T_IRQ` no se conecta: el touch se lee por polling cada 20 ms.
 - [x] Se hizo sobre la UI actual de 320×240 (antes del rediseño B). Cuando se rediseñe, hay que mover las zonas de `translateTouch()` junto con cada layout.
-- Solo en el entorno `ili9488` (`HAS_TOUCH`); `st7789` sigue igual (RESET en GPIO 3, sin touch).
+- (Al principio era solo para `ili9488`; el 2026-11-28 se quitó el soporte del ST7789.)
 
 **Diseño (`src/touch_input.cpp`):**
 - [x] Capa única: `taskTouch` convierte el touch en gestos y los pone en `inputEventQueue`. `taskInput` traduce cada tap/swipe a los eventos del encoder de esa pantalla (`translateTouch()`) y los procesa con la misma máquina de estados (`handleNavEvent()`, extraída de `taskInput` sin cambios de lógica).

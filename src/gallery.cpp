@@ -181,7 +181,6 @@ void clearGridCursor(int col, int row) {
 // Touch controls on the grid: back button plus page arrows in the footer band
 // (tap zones are in translateTouch). Caller holds spiMutex.
 static void drawGridTouchControls(int totalPages) {
-  if (!HAS_TOUCH) return;
   drawTouchBackButton();
   tft.setTextDatum(middle_center);
   tft.setTextSize(2);
