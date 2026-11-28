@@ -210,7 +210,7 @@ void drawSettingsMenu() {
       else if (selected) tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, TFT_CYAN);
       else               tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, 0x2104);
 
-      tft.setFont(&fonts::FreeSansBold12pt7b);
+      uiFont(&fonts::FreeSansBold12pt7b);
       tft.setTextDatum(middle_left);
       tft.setTextColor(selected ? TFT_BLACK : TFT_WHITE);
       tft.drawString(names[i], r.x + 12, cy);
@@ -222,7 +222,7 @@ void drawSettingsMenu() {
         UiRect mn = settingsMinusRect(v), pl = settingsPlusRect(v);
         uiDrawSmallButton(mn, "-", TFT_BLACK, TFT_YELLOW);
         uiDrawSmallButton(pl, "+", TFT_BLACK, TFT_YELLOW);
-        tft.setFont(&fonts::FreeSansBold12pt7b);
+        uiFont(&fonts::FreeSansBold12pt7b);
         tft.setTextDatum(middle_center);
         tft.setTextColor(TFT_BLACK);
         tft.drawString(valBuf, (mn.x + mn.w + pl.x) / 2, cy);

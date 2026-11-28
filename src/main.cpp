@@ -43,6 +43,11 @@ volatile size_t dispLen[2] = {0, 0};
 std::atomic<int> dispWriteSlot{0};
 std::atomic<int> dispReadSlot{-1};
 std::atomic<int> dispRendering{-1};
+// Software effect pipeline (idle viewfinder): taskCapture hands a frame to taskFx
+// (core 0), which applies the effect while taskDisplay (core 1) pushes the
+// previous frame, then publishes it. Slot taskFx is working on, -1 = idle.
+static std::atomic<int> dispFxBusy{-1};
+static TaskHandle_t taskFxHandle = NULL;
 
 // Recorder pool
 uint8_t *recPool[REC_POOL_SIZE] = {nullptr, nullptr, nullptr};
@@ -96,6 +101,7 @@ static void taskCapture(void *pvParameters);
 static void taskDisplay(void *pvParameters);
 static void taskRecorder(void *pvParameters);
 static void taskInput(void *pvParameters);
+static void taskFx(void *pvParameters);
 static void savePhotoHighRes();
 static void drawStatusBar(float fps);
 static void encoderISR();
@@ -220,6 +226,10 @@ void setup() {
 
   // Task: AVI Recorder / SD Writer (Core 0, Priority 4)
   xTaskCreatePinnedToCore(taskRecorder, "Recorder", 8192, NULL, 4, NULL, 0);
+
+  // Task: software effect on the preview (Core 0, Priority 3): runs in parallel
+  // with the SPI push on core 1 (the effect costs 10-70 ms per frame)
+  xTaskCreatePinnedToCore(taskFx, "Fx", 4096, NULL, 3, &taskFxHandle, 0);
 
   // Task: TFT Display (Core 1, Priority 3)
   xTaskCreatePinnedToCore(taskDisplay, "Display", 16384, NULL, 3, &taskDisplayHandle, 1);
@@ -523,7 +533,7 @@ static void taskSDMonitor(void *pvParameters) {
             if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
               // Red banner over the bottom text lines of the pairing screen
               tft.fillRect(0, SCREEN_H - 34, SCREEN_W, 34, TFT_RED);
-              tft.setFont(&fonts::FreeSansBold12pt7b);
+              uiFont(&fonts::FreeSansBold12pt7b);
               tft.setTextDatum(middle_center);
               tft.setTextColor(TFT_WHITE);
               tft.drawString("SD CARD REMOVED", SCREEN_W / 2, SCREEN_H - 17);
@@ -996,10 +1006,10 @@ static void handleNavEvent(const InputEvent &ev) {
                 tft.fillScreen(TFT_BLACK);
                 uiDrawHeader("COUNTERS RESET", TFT_GREEN, false);
                 tft.setTextDatum(middle_center);
-                tft.setFont(&fonts::FreeSansBold18pt7b);
+                uiFont(&fonts::FreeSansBold18pt7b);
                 tft.setTextColor(TFT_RED);
                 tft.drawString("WARNING", SCREEN_W / 2, 100);
-                tft.setFont(&fonts::FreeSans12pt7b);
+                uiFont(&fonts::FreeSans12pt7b);
                 tft.setTextColor(TFT_WHITE);
                 tft.drawString("Photos and videos now start again at 0,", SCREEN_W / 2, 150);
                 tft.drawString("so the gallery order will be wrong.", SCREEN_W / 2, 178);
@@ -1619,19 +1629,29 @@ static void taskCapture(void *pvParameters) {
 
     // Copy frame for display (double buffer ping-pong)
     // Skip during gallery states — dispBuf is reused for JPEG file decode.
-    // Skip if taskDisplay is currently rendering this slot.
+    // Skip if taskDisplay is currently rendering this slot, or taskFx working on it.
+    // With a software effect the frame goes to taskFx first (it publishes it);
+    // while taskFx is still busy the frame is dropped (the effect sets the pace).
     {
       AppState cs = appState;
       if (cs == STATE_IDLE || cs == STATE_RECORDING) {
         int ws = dispWriteSlot.load();
-        if (ws != dispRendering.load() && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
+        const bool viaFx = cs == STATE_IDLE && taskFxHandle &&
+                           FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
+        if (ws != dispRendering.load() && ws != dispFxBusy.load() &&
+            !(viaFx && dispFxBusy.load() >= 0) && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
           const uint32_t tCpy0 = micros();
           memcpy(dispBuf[ws], fb->buf, fb->len);
           if (DEBUG_PERF) { perfCopyUs += micros() - tCpy0; perfCopyN++; }
           dispLen[ws] = fb->len;
-          dispReadSlot.store(ws);
           dispWriteSlot.store(1 - ws);
-          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          if (viaFx) {
+            dispFxBusy.store(ws);              // before the hand-off: never overwritten meanwhile
+            xTaskNotify(taskFxHandle, (uint32_t)ws, eSetValueWithOverwrite);
+          } else {
+            dispReadSlot.store(ws);
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          }
         }
       }
     }
@@ -1696,6 +1716,28 @@ static void taskCapture(void *pvParameters) {
     }
 
     vTaskDelay(1);
+  }
+}
+
+// ================= TASK: SOFTWARE EFFECT (Core 0, Priority 3) =================
+// Applies the viewfinder's software effect to the frame taskCapture handed over
+// (slot in the notification value), then publishes it to taskDisplay. On core 0
+// it overlaps with the SPI push on core 1 instead of adding to it; before, the
+// effect ran inside taskDisplay, with the SPI bus held.
+static void taskFx(void *pvParameters) {
+  while (true) {
+    uint32_t slot = 0;
+    xTaskNotifyWait(0, 0xFFFFFFFF, &slot, portMAX_DELAY);
+    if (slot > 1 || !dispBuf[slot]) { dispFxBusy = -1; continue; }
+    const uint8_t swfx = FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
+    if (swfx && appState == STATE_IDLE) {
+      const uint32_t tFx0 = micros();
+      swEffectApply((uint16_t *)dispBuf[slot], UI_W, UI_H, 0, UI_H, swfx);
+      if (DEBUG_PERF) { perfFxUs += micros() - tFx0; perfFxN++; }
+    }
+    dispReadSlot.store((int)slot);
+    dispFxBusy.store(-1);
+    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
   }
 }
 
@@ -1817,12 +1859,7 @@ static void taskDisplay(void *pvParameters) {
       }
       else {
         // idle: the whole 320x240 frame in one transfer
-        const uint8_t swfx = FX_SOFTWARE[constrain(camSettings.special_effect, 0, FX_COUNT - 1)];
-        if (swfx) {
-          const uint32_t tFx0 = micros();
-          swEffectApply((uint16_t *)dispBuf[rs], UI_W, UI_H, 0, UI_H, swfx);
-          if (DEBUG_PERF) { perfFxUs += micros() - tFx0; perfFxN++; }
-        }
+        // (software effect: already applied by taskFx)
         if (vfGridOn) {
           // Rule-of-thirds lines drawn into the frame itself (no flicker, ~free).
           // White is 0xFFFF in either byte order.
@@ -2247,7 +2284,7 @@ static void drawTimelapseStatus(const char *status, uint16_t statusColor, int re
                                 const char *lastMsg, uint16_t lastMsgColor) {
   tft.fillRect(0, UI_HEADER_H, SCREEN_W, TL_PAUSE_BTN.y - UI_HEADER_H - 2, TFT_BLACK);
   tft.setTextDatum(middle_center);
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextColor(statusColor);
   tft.drawString(status, SCREEN_W / 2, 80);
   if (remaining >= 0) {
@@ -2260,11 +2297,11 @@ static void drawTimelapseStatus(const char *status, uint16_t statusColor, int re
   char info[48];
   snprintf(info, sizeof(info), "Photos: %d     Interval: %ds     %02lu:%02lu",
            photos, interval, elapsedSec / 60, elapsedSec % 60);
-  tft.setFont(&fonts::FreeSans12pt7b);
+  uiFont(&fonts::FreeSans12pt7b);
   tft.setTextColor(TFT_WHITE);
   tft.drawString(info, SCREEN_W / 2, 196);
   if (lastMsg && lastMsg[0]) {
-    tft.setFont(&fonts::FreeSans9pt7b);
+    uiFont(&fonts::FreeSans9pt7b);
     tft.setTextColor(lastMsgColor);
     tft.drawString(lastMsg, SCREEN_W / 2, 226);
   }
@@ -2546,7 +2583,7 @@ static void runSelfTimerCountdown() {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
     tft.setTextDatum(middle_center);
-    tft.setFont(&fonts::FreeSansBold24pt7b);
+    uiFont(&fonts::FreeSansBold24pt7b);
     tft.setTextColor(TFT_WHITE);
     tft.drawString("CLICK!", SCREEN_W / 2, 172);
     uiResetFont();

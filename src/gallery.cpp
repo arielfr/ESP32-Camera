@@ -303,7 +303,7 @@ static void drawGrid(bool isVideo) {
     uiDrawPageButton(GRID_NEXT_BTN, true, gridPage < totalPages - 1);
     char pg[16];
     snprintf(pg, sizeof(pg), "%d / %d", gridPage + 1, totalPages);
-    tft.setFont(&fonts::FreeSansBold12pt7b);
+    uiFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
     tft.setTextColor(TFT_WHITE);
     tft.drawString(pg, SCREEN_W / 2, GRID_PREV_BTN.y + GRID_PREV_BTN.h / 2);
@@ -347,7 +347,7 @@ void drawGalleryTypeMenu() {
 void drawGalleryStatus(const char *msg, uint16_t color) {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillRect(0, SCREEN_H - 14, SCREEN_W, 14, TFT_BLACK);
-    tft.setFont(&fonts::FreeSans9pt7b);
+    uiFont(&fonts::FreeSans9pt7b);
     tft.setTextDatum(bottom_center);
     tft.setTextColor(color);
     tft.drawString(msg, SCREEN_W / 2, SCREEN_H);
@@ -416,7 +416,7 @@ void drawGalleryPhotoView() {
       if (DEBUG_PERF) Serial.printf("[PERF] photo view %s: %u B, decode %.1f ms, push %.1f ms\n",
                                     filePath, (unsigned)jpgLen, tDec / 1000.0f, (micros() - tD) / 1000.0f);
     } else {
-      tft.setFont(&fonts::FreeSansBold12pt7b);
+      uiFont(&fonts::FreeSansBold12pt7b);
       tft.setTextDatum(middle_center);
       tft.setTextColor(TFT_RED);
       tft.drawString("Cannot display", SCREEN_W / 2, MEDIA_CY);
@@ -571,7 +571,7 @@ void drawDeleteConfirm() {
 
     const char *name = galleryFiles[galleryIndex];
     if (name[0] == '/') name++;
-    tft.setFont(&fonts::FreeSansBold12pt7b);
+    uiFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
     tft.setTextColor(TFT_WHITE);
     tft.drawString(name, SCREEN_W / 2, 96);
@@ -596,11 +596,11 @@ static void drawPlayerStatus(int frameNum, uint32_t frameTimeMs) {
   uint32_t sec = (uint32_t)frameNum * frameTimeMs / 1000;
   char t[16];
   snprintf(t, sizeof(t), "%02u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(TFT_WHITE);
   tft.drawString(t, cx, 26);
-  tft.setFont(&fonts::FreeSans9pt7b);
+  uiFont(&fonts::FreeSans9pt7b);
   tft.setTextColor(0x9CF3);
   snprintf(t, sizeof(t), "frame %d", frameNum);
   tft.drawString(t, cx, 58);
@@ -622,7 +622,7 @@ static void drawPlayerColumn(bool paused, int frameNum) {
   }
   tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, 0x2104);
   tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, TFT_RED);
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(TFT_RED);
   tft.drawString("STOP", cx, VF_MENU_Y + VF_MENU_H / 2);
@@ -856,7 +856,7 @@ void runSlideshow() {
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.fillScreen(TFT_BLACK);
       uiDrawHeader("SLIDESHOW", TFT_MAGENTA, false);
-      tft.setFont(&fonts::FreeSansBold18pt7b);
+      uiFont(&fonts::FreeSansBold18pt7b);
       tft.setTextDatum(middle_center);
       tft.setTextColor(TFT_RED);
       tft.drawString("No photos found", SCREEN_W / 2, 150);
@@ -885,7 +885,7 @@ void runSlideshow() {
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setFont(&fonts::FreeSansBold24pt7b);
+    uiFont(&fonts::FreeSansBold24pt7b);
     tft.setTextDatum(middle_center);
     tft.setTextColor(TFT_MAGENTA);
     tft.drawString("SLIDESHOW", SCREEN_W / 2, SCREEN_H / 2);
@@ -969,7 +969,7 @@ void runSlideshow() {
         if (decoded) {
           tft.pushImage(0, (SCREEN_H - 270) / 2, SCREEN_W, 270, jpegViewBuffer());
         } else {
-          tft.setFont(&fonts::FreeSansBold12pt7b);
+          uiFont(&fonts::FreeSansBold12pt7b);
           tft.setTextDatum(middle_center);
           tft.setTextColor(TFT_RED);
           tft.drawString("Cannot load photo", SCREEN_W / 2, SCREEN_H / 2);
@@ -983,7 +983,7 @@ void runSlideshow() {
                          b.x + b.w / 2 + 8, b.y + b.h / 2 + 14, TFT_WHITE);
         char hdr[24];
         snprintf(hdr, sizeof(hdr), "%d / %d", galleryIndex + 1, galleryFileCount);
-        tft.setFont(&fonts::FreeSans9pt7b);
+        uiFont(&fonts::FreeSans9pt7b);
         tft.setTextDatum(top_right);
         tft.setTextColor(TFT_MAGENTA);
         tft.drawString(hdr, SCREEN_W - 8, 4);

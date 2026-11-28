@@ -19,7 +19,7 @@ void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backS
   tft.fillRect(0, 0, SCREEN_W, UI_HEADER_H, TFT_BLACK);
   tft.drawFastHLine(0, UI_HEADER_H - 1, SCREEN_W, 0x2104);
 
-  tft.setFont(&fonts::FreeSansBold18pt7b);
+  uiFont(&fonts::FreeSansBold18pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(color);
   tft.drawString(title, SCREEN_W / 2, UI_HEADER_H / 2);
@@ -46,7 +46,7 @@ void uiDrawTile(const UiRect &r, const char *label, const char *label2,
     tft.drawRoundRect(r.x, r.y, r.w, r.h, 12, 0x4208);
     tft.drawRoundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 11, 0x4208);
   }
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(selected ? TFT_BLACK : accent);
   int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
@@ -62,7 +62,7 @@ void uiDrawTile(const UiRect &r, const char *label, const char *label2,
 void uiDrawHeaderAction(const char *label, uint16_t color) {
   const UiRect &b = UI_ACTION_BTN;
   tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, color);
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(TFT_WHITE);
   tft.drawString(label, b.x + b.w / 2, b.y + b.h / 2);
@@ -77,7 +77,7 @@ void uiDrawPageButton(const UiRect &r, bool next, bool enabled) {
   int ax = next ? r.x + r.w - 26 : r.x + 26;   // arrow on the outer side
   if (next) tft.fillTriangle(ax + 10, cy, ax - 6, cy - 12, ax - 6, cy + 12, fg);
   else      tft.fillTriangle(ax - 10, cy, ax + 6, cy - 12, ax + 6, cy + 12, fg);
-  tft.setFont(&fonts::FreeSansBold12pt7b);
+  uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(fg);
   tft.drawString(next ? "Next" : "Prev", r.x + r.w / 2 + (next ? -10 : 10), cy);
@@ -92,7 +92,7 @@ void uiDrawSideArrow(int cx, int cy, bool right) {
 }
 
 void uiDrawInfoLine(const char *text, int cy) {
-  tft.setFont(&fonts::FreeSans9pt7b);
+  uiFont(&fonts::FreeSans9pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(0x9CF3);
   tft.drawString(text, SCREEN_W / 2, cy);
@@ -110,7 +110,7 @@ void uiDrawArrowButton(const UiRect &r, bool up, bool enabled) {
 
 void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t fg) {
   tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, bg);
-  tft.setFont(&fonts::FreeSansBold18pt7b);
+  uiFont(&fonts::FreeSansBold18pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(fg);
   tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2);

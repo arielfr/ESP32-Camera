@@ -104,7 +104,7 @@ void drawWiFiQRScreen(IPAddress ip) {
     tft.drawFastVLine(COL_W, UI_HEADER_H + 8, SCREEN_H - UI_HEADER_H - 16, 0x2104);
 
     const int c1 = COL_W / 2, c2 = COL_W + COL_W / 2;
-    tft.setFont(&fonts::FreeSansBold12pt7b);
+    uiFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
     tft.setTextColor(TFT_YELLOW);
     tft.drawString("1. Join network", c1, 76);
@@ -115,13 +115,13 @@ void drawWiFiQRScreen(IPAddress ip) {
 
     // Text below each code (for typing it by hand)
     const int ty = QR_TOP + QR_MAX_PX + 20;
-    tft.setFont(&fonts::FreeSansBold12pt7b);
+    uiFont(&fonts::FreeSansBold12pt7b);
     tft.setTextColor(TFT_GREEN);
     drawFitted(ssid, c1, ty, COL_W - 16);
     tft.setTextColor(TFT_WHITE);
     tft.drawString(url, c2, ty);
 
-    tft.setFont(&fonts::FreeSans9pt7b);
+    uiFont(&fonts::FreeSans9pt7b);
     tft.setTextColor(0x9CF3);
     drawFitted(isOpen ? String("Open network, no password") : ("Password: " + pass), c1, ty + 26, COL_W - 16);
     tft.drawString("File manager", c2, ty + 26);

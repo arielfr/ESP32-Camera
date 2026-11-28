@@ -492,6 +492,10 @@ inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsI
 
 // ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
 void uiResetFont();
+// Selects a FreeSans font at text size 1. Use it instead of tft.setFont(): the
+// camera screen draws with setTextSize(2/3) on Font0, and a FreeSans font picked
+// up that scale (the menu header was drawn huge when coming from the viewfinder).
+inline void uiFont(const lgfx::IFont *f) { tft.setFont(f); tft.setTextSize(1); }
 // backSelected: the encoder cursor is on the back button (drawn highlighted)
 void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected = false);
 void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);

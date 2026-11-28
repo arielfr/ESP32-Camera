@@ -108,8 +108,20 @@ void swEffectBenchmark(uint16_t *buf) {
   }
 }
 
+// The working buffers (rowBuf, gx, noiseRow) are shared: the preview (taskFx,
+// core 0) and a photo (taskCapture, core 1) must not run at the same time.
+static SemaphoreHandle_t fxMutex = nullptr;
+static void swEffectApplyLocked(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags);
+
+void swEffectApply(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags) {
+  if (!fxMutex) fxMutex = xSemaphoreCreateMutex();   // first call is at boot, single-threaded
+  xSemaphoreTake(fxMutex, portMAX_DELAY);
+  swEffectApplyLocked(px, w, rows, y0, fullH, flags);
+  xSemaphoreGive(fxMutex);
+}
+
 // IRAM: no flash-cache misses in the inner loop (the camera DMA also uses the cache).
-IRAM_ATTR void swEffectApply(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags) {
+IRAM_ATTR static void swEffectApplyLocked(uint16_t *px, int w, int rows, int y0, int fullH, uint8_t flags) {
   if (!flags || !px || w > MAX_W) return;
   // Sizes are relative to the 320-px preview: the HD photo (1280) uses 4x the
   // blocks, dither cells, grain granules and scanlines, so it looks like what the
@@ -189,6 +201,7 @@ static size_t    photoJpgLen = 0;
 static bool      photoJpgOverflow = false;
 
 void swEffectInit() {
+  if (!fxMutex) fxMutex = xSemaphoreCreateMutex();
   photoRgb = (uint16_t *)ps_malloc((size_t)PHOTO_MAX_W * PHOTO_MAX_H * 2);
   photoJpg = (uint8_t *)ps_malloc(PHOTO_JPG_CAP);
   if (!photoRgb || !photoJpg) Serial.println("[ERR] Photo effect buffers alloc failed!");

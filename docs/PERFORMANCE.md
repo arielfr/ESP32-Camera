@@ -125,5 +125,6 @@ Benchmark al arrancar (`DEBUG_PERF`, `swEffectBenchmark`, 320×240 en PSRAM, sin
 | Old | 70 ms |
 
 - El costo es el cálculo por píxel: el mismo efecto solo en RAM interna tardó igual, la copia PSRAM→RAM es casi gratis (5 KB en ~20 µs) y un bucle trivial ya cuesta ~10 ms por frame en el core 1. `-O2` + IRAM: −10–15 %.
+- Desde el paso 2 el efecto del preview corre en `taskFx` (core 0), en paralelo con el envío SPI (core 1): con buena luz el preview se mantiene cerca de los FPS sin efecto mientras el efecto tarde menos que un frame (prueba visual del usuario, sin números por serie).
 - Foto HD (1280×720) con efecto: decodificar ~0,87 s, efecto ~0,7 s, recomprimir 2,2 s (calidad 86) o 4,2 s si hay que repetir a calidad 60; archivo de ~400 KB con grano o dither.
 
