@@ -48,6 +48,11 @@ int recPoolWriteIdx = 0;
 
 // Audio
 int16_t *audioRecBuf = nullptr;
+// Copy of recorded frame 12 (the gallery's video thumbnail frame, ~1.2 s in), so
+// the thumbnail can be built when recording stops instead of on first view.
+static uint8_t *recThumbJpg = nullptr;
+static std::atomic<size_t> recThumbLen{0};
+static char recVideoPath[GALLERY_NAME_LEN] = "";
 i2s_chan_handle_t i2s_rx_handle = NULL;
 
 // Gallery state
@@ -91,16 +96,28 @@ static void encoderISR();
 static void encSwISR();
 static void runTimelapse();
 static void runSelfTimerCountdown();
-static void runBootAnimation();
 
 // ================= SETUP =================
 void setup() {
   Serial.begin(115200);
 #if DEBUG_BOOT_DELAY
   delay(8000);  // Long delay for Serial Monitor attachment during debugging
-#else
-  delay(1000);
 #endif
+  // No fixed delay otherwise: it only waited for a serial monitor and cost 1 s of
+  // boot. (USB serial output before the host reconnects may be lost.)
+
+  // Why did we (re)boot? Brownouts (e.g. WiFi TX peaks on a weak 3.3 V rail) and
+  // panics otherwise leave no trace once USB serial reconnects.
+  {
+    static const char* const reasons[] = {
+      "unknown", "power-on", "external pin", "software", "panic", "interrupt WDT",
+      "task WDT", "other WDT", "deep sleep", "BROWNOUT", "SDIO", "USB", "JTAG",
+      "efuse", "POWER GLITCH", "CPU lockup"
+    };  // order of esp_reset_reason_t
+    esp_reset_reason_t r = esp_reset_reason();
+    Serial.printf("[BOOT] Reset reason: %s (%d)\n",
+                  (r >= 0 && r < (int)(sizeof(reasons) / sizeof(reasons[0]))) ? reasons[r] : "?", (int)r);
+  }
 
   WiFi.mode(WIFI_OFF);
   esp_bt_controller_disable();
@@ -113,6 +130,11 @@ void setup() {
   pinMode(LED_FLASHLIGHT_PIN, OUTPUT);
   digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
+  // Touch controller deselected before anything uses the SPI bus: a floating
+  // T_CS could make the XPT2046 drive MISO during SD init.
+  pinMode(TOUCH_CS, OUTPUT);
+  digitalWrite(TOUCH_CS, HIGH);
+
   pinMode(ENC_CLK, INPUT_PULLUP);
   pinMode(ENC_DT,  INPUT_PULLUP);
   pinMode(ENC_SW,  INPUT_PULLUP);
@@ -124,14 +146,10 @@ void setup() {
   recPoolFree = xSemaphoreCreateCounting(REC_POOL_SIZE, REC_POOL_SIZE);
 
   SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, SD_CS_PIN);
-  delay(100);
 
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(TFT_BLACK);
-
-  // Boot animation — retro first impression before hardware init
-  runBootAnimation();
+  tft.initDisplay();   // init + rotation + clear (see display_config.h)
+  Serial.printf("[TFT] Display: %s (%dx%d panel, drawing %dx%d)\n",
+                DISPLAY_NAME, SCREEN_W, SCREEN_H, tft.width(), tft.height());
 
   // Load file counters from NVS
   {
@@ -169,19 +187,23 @@ void setup() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn     = PWDN_GPIO_NUM;
   config.pin_reset    = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 20000000;
+  // 24 MHz (the OV2640 maximum). Measured with DEBUG_PERF: the camera, not the SPI
+  // push (47 ms), limited the viewfinder. 20 -> 24 MHz: 11.1 -> 14.8 FPS idle,
+  // photo capture 1.40 -> 1.19 s.
+  config.xclk_freq_hz = 24000000;
 
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
 
   allocateBuffers();
 
-  delay(2000);
-
   // Task: SD Card Monitor (Core 0, Priority 1)
   xTaskCreatePinnedToCore(taskSDMonitor, "SD_Mon", 4096, NULL, 1, NULL, 0);
 
   // Task: Button/Input Handler (Core 0, Priority 2)
-  xTaskCreatePinnedToCore(taskInput, "Input", 4096, NULL, 2, NULL, 0);
+  xTaskCreatePinnedToCore(taskInput, "Input", 6144, NULL, 2, NULL, 0);  // 6 KB: also runs touch calibration
+
+  // Touch panel (ILI9488 build only): polls the XPT2046 and feeds inputEventQueue
+  initTouch();
 
   // Task: AVI Recorder / SD Writer (Core 0, Priority 4)
   xTaskCreatePinnedToCore(taskRecorder, "Recorder", 8192, NULL, 4, NULL, 0);
@@ -218,6 +240,8 @@ void allocateBuffers() {
   }
   audioRecBuf = (int16_t*)ps_malloc(AUDIO_REC_BUF_SIZE);
   if (!audioRecBuf) Serial.println("[ERR] audioRecBuf alloc failed!");
+  recThumbJpg = (uint8_t*)ps_malloc(REC_BUF_SIZE);
+  if (!recThumbJpg) Serial.println("[ERR] recThumbJpg alloc failed!");
 
   // AVI metadata arrays: allocated ONCE at boot to prevent PSRAM heap fragmentation.
   // startAVI() only clears them with memset; endAVI() never frees them.
@@ -228,8 +252,102 @@ void allocateBuffers() {
   avi_chunk_order = (uint8_t*)ps_malloc(MAX_AVI_CHUNKS);
   if (!avi_chunk_order) Serial.println("[ERR] avi_chunk_order alloc failed!");
 
+  thumbInit();
+  jpegViewInit();
+
   Serial.printf("[MEM] Free PSRAM after boot alloc: %u bytes\n",
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+
+// ================= CAMERA SCREEN LAYOUT =================
+// Starts dirty so the first camera frame after boot draws the button column.
+static std::atomic<bool> vfPanelDirty{true};   // button column needs a full redraw
+static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
+
+// Camera screens: preview + button column.
+// DEBUG_PERF accumulators (written by taskCapture / taskDisplay, printed 1 Hz;
+// approximate counters, no locking needed for a diagnostic).
+static uint32_t perfGetUs = 0, perfGetN = 0, perfCopyUs = 0, perfCopyN = 0;
+static uint32_t perfLockUs = 0, perfLockN = 0, perfPushUs = 0, perfPushN = 0;
+
+static bool isCameraState(AppState s) {
+  return s == STATE_IDLE || s == STATE_RECORDING || s == STATE_PHOTO || s == STATE_STOPPING;
+}
+
+// Right-hand button column of the full-screen camera layout. Caller holds spiMutex.
+static void drawVfSidePanel(bool recording) {
+  const int x0 = VF_PANEL_X, cx = VF_PANEL_CX, cy = VF_SHUTTER_CY, r = VF_SHUTTER_R;
+  tft.fillRect(x0, 0, VF_PANEL_W, SCREEN_H, TFT_BLACK);
+  tft.drawFastVLine(x0, 0, SCREEN_H, 0x2104);
+
+  // Shutter: white ring; grey disc = photo (hold for video), red square = stop
+  tft.fillCircle(cx, cy, r, TFT_WHITE);
+  tft.fillCircle(cx, cy, r - 5, TFT_BLACK);
+  if (recording) tft.fillRoundRect(cx - 22, cy - 22, 44, 44, 6, TFT_RED);
+  else           tft.fillCircle(cx, cy, r - 11, 0xC618);
+
+  // MENU (inactive while recording)
+  tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? TFT_BLACK : 0x2104);
+  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? 0x2104 : 0x7BEF);
+  tft.setTextDatum(middle_center);
+  tft.setTextSize(3);
+  tft.setTextColor(recording ? 0x4208 : TFT_WHITE);
+  tft.drawString("MENU", cx, VF_MENU_Y + VF_MENU_H / 2);
+  tft.setTextDatum(top_left);
+}
+
+// Status block at the top of the button column: FPS (or REC + time), SD, version.
+// Caller holds spiMutex.
+static void drawVfStatus(float fps, bool recording) {
+  const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
+  tft.fillRect(x0, 0, VF_PANEL_W - 1, 90, TFT_BLACK);
+  tft.setTextSize(2);
+
+  // Each line is centred in the column; a dot + label pair is centred as a group.
+  auto dotLabel = [&](int cy, uint16_t dotColor, bool drawDot, const char *label, uint16_t color) {
+    const int dotR = 7, gap = 8;
+    int w = 2 * dotR + gap + tft.textWidth(label);
+    int left = cx - w / 2;
+    if (drawDot) tft.fillCircle(left + dotR, cy, dotR, dotColor);
+    tft.setTextDatum(middle_left);
+    tft.setTextColor(color);
+    tft.drawString(label, left + 2 * dotR + gap, cy);
+  };
+
+  // Same column in idle and while recording
+  char f[16];
+  snprintf(f, sizeof(f), "FPS %.1f", fps);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_GREEN);
+  tft.drawString(f, cx, 21);
+
+  bool sdOk = globalSDState.isMounted && !globalSDState.isFull;
+  dotLabel(51, sdOk ? TFT_GREEN : TFT_RED, true,
+           !globalSDState.isMounted ? "NO SD" : (globalSDState.isFull ? "SD FULL" : "SD"),
+           sdOk ? TFT_WHITE : TFT_RED);
+
+  tft.setTextSize(1);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(0x4208);
+  tft.drawString(FIRMWARE_VERSION, cx, 78);
+
+  if (recording) {
+    // Elapsed time with a blinking REC dot, centred in the band below the preview
+    const int bandY = VF_IMG_Y + UI_H, bandH = SCREEN_H - bandY;
+    tft.fillRect(VF_IMG_X, bandY, UI_W, bandH, TFT_BLACK);
+    unsigned long e = (millis() - recordingStartTime) / 1000;
+    char t[12];
+    snprintf(t, sizeof(t), "%02d:%02d:%02d", (int)(e / 3600), (int)((e % 3600) / 60), (int)(e % 60));
+    tft.setTextSize(2);
+    const int cxTime = VF_IMG_X + UI_W / 2;
+    int w = 2 * 7 + 8 + tft.textWidth(t);
+    int left = cxTime - w / 2;
+    if ((millis() / 500) % 2 == 0) tft.fillCircle(left + 7, bandY + bandH / 2, 7, TFT_RED);
+    tft.setTextDatum(middle_left);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(t, left + 2 * 7 + 8, bandY + bandH / 2);
+  }
+  tft.setTextDatum(top_left);
 }
 
 // Centred transient message. Pausing taskDisplay during the hold is essential
@@ -241,11 +359,19 @@ void showTFTMessage(const char *msg, uint16_t color, int durationMs) {
   if (pauseDisplay) appState = STATE_PHOTO;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRect(0, 80, 320, 60, TFT_BLACK);
+    // Centred on the camera preview on camera screens, on the active area otherwise
+    int cx, cy;
+    if (saved == STATE_IDLE || saved == STATE_RECORDING) {
+      cx = vfOriginX() + UI_W / 2;  cy = vfOriginY() + UI_H / 2;
+    } else {
+      cx = tft.width() / 2;         cy = tft.height() / 2;
+    }
+    tft.fillRoundRect(cx - 140, cy - 30, 280, 60, 10, TFT_BLACK);
+    tft.drawRoundRect(cx - 140, cy - 30, 280, 60, 10, color);
     tft.setTextDatum(middle_center);
     tft.setTextSize(2);
     tft.setTextColor(color);
-    tft.drawString(msg, tft.width() / 2, 110);
+    tft.drawString(msg, cx, cy);
     tft.setTextDatum(top_left);
     xSemaphoreGive(spiMutex);
   }
@@ -296,21 +422,21 @@ static void taskSDMonitor(void *pvParameters) {
 
         // SD state changed — update TFT bottom bar
         if (wasMounted != globalSDState.isMounted) {
-          if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
-            tft.fillRect(0, 210, 320, 30, TFT_BLACK);
-            tft.setTextDatum(middle_center);
-            tft.setTextSize(1);
-            if (!globalSDState.isMounted) {
-              tft.setTextColor(TFT_RED);
-              tft.drawString("! SD CARD REMOVED !", tft.width() / 2, 220);
-              Serial.println("[WIFI] SD card removed during WiFi mode.");
-            } else {
-              tft.setTextColor(0x7BEF);
-              tft.drawString("Press to exit", tft.width() / 2, 220);
-              Serial.println("[WIFI] SD card re-inserted during WiFi mode.");
+          if (!globalSDState.isMounted) {
+            Serial.println("[WIFI] SD card removed during WiFi mode.");
+            if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
+              // Red banner over the bottom text lines of the pairing screen
+              tft.fillRect(0, SCREEN_H - 34, SCREEN_W, 34, TFT_RED);
+              tft.setFont(&fonts::FreeSansBold12pt7b);
+              tft.setTextDatum(middle_center);
+              tft.setTextColor(TFT_WHITE);
+              tft.drawString("SD CARD REMOVED", SCREEN_W / 2, SCREEN_H - 17);
+              uiResetFont();
+              xSemaphoreGive(spiMutex);
             }
-            tft.setTextDatum(top_left);
-            xSemaphoreGive(spiMutex);
+          } else {
+            Serial.println("[WIFI] SD card re-inserted during WiFi mode.");
+            drawWiFiQRScreen(WiFi.softAPIP());  // restore the normal pairing screen
           }
         }
       }
@@ -373,6 +499,488 @@ static void taskSDMonitor(void *pvParameters) {
   }
 }
 
+// ================= NAVIGATION STATE MACHINE =================
+// Handles one encoder-style event (CW/CCW/CLICK/LONG) for the current menu state.
+// Runs only in taskInput; touch gestures reach it through translateTouch().
+static void handleNavEvent(const InputEvent &ev) {
+  switch (appState) {
+    case STATE_IDLE:
+      if (ev.type == INPUT_ENC_CLICK) {
+        // Menu is always accessible regardless of SD state.
+        // SD checks happen per-item (Gallery, WiFi) inside STATE_MENU_MAIN.
+        menuMainSelection = 0;
+        enterMenuMain();
+      }
+      break;
+
+    case STATE_MENU_MAIN:
+      if (ev.type == INPUT_ENC_CW) {
+        menuMainSelection = (menuMainSelection + 1) % MENU_MAIN_SLOTS;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_CCW) {
+        menuMainSelection = (menuMainSelection + MENU_MAIN_SLOTS - 1) % MENU_MAIN_SLOTS;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        switch (menuMainSelection) {
+          case 0: // Gallery — requires SD
+            if (!globalSDState.isMounted) {
+              showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+              break;
+            }
+            galleryTypeSelection = 0;
+            galleryNeedsRedraw = true;
+            appState = STATE_GALLERY_TYPE;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            break;
+          case 1: // WiFi — requires SD
+            if (!globalSDState.isMounted) {
+              showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+              break;
+            }
+            startWiFiMode();
+            break;
+          case 2: // Settings — no SD needed
+            settingsIndex = 0;
+            settingsEditing = false;
+            galleryNeedsRedraw = true;
+            appState = STATE_SETTINGS;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            break;
+          case 3: // Timelapse — requires SD
+            if (!globalSDState.isMounted) {
+              showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+              break;
+            }
+            appState = STATE_TIMELAPSE;
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            break;
+          case 4: // Slideshow — requires SD
+            if (!globalSDState.isMounted) {
+              showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+              break;
+            }
+            appState = STATE_SLIDESHOW;
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            break;
+          case MENU_MAIN_BACK: // header back button -> viewfinder
+            exitMenuToIdle();
+            break;
+        }
+      } else if (ev.type == INPUT_ENC_LONG) {
+        exitMenuToIdle();
+      }
+      break;
+
+    case STATE_WIFI_MODE:
+      if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_ENC_LONG) {
+        stopWiFiMode();
+      }
+      break;
+
+    case STATE_GALLERY_TYPE:
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        galleryTypeSelection = 1 - galleryTypeSelection;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        drawGalleryStatus("Scanning SD card...", TFT_YELLOW);
+        scanGalleryFiles(galleryTypeSelection == 1);
+        if (galleryFileCount > 0) {
+          galleryIndex = 0;
+          gridPage = 0;
+          galleryNeedsRedraw = true;
+          appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTOS : STATE_GALLERY_VIDEOS;
+        } else {
+          drawGalleryStatus("No files found", TFT_RED);
+        }
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_LONG) {
+        freeGalleryFiles();
+        galleryNeedsRedraw = true;
+        menuMainSelection = 0;
+        appState = STATE_MENU_MAIN;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+
+    case STATE_GALLERY_PHOTOS: {
+      // Grid view: cursor moves between cells, page changes trigger full redraw
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        int oldIdx = galleryIndex;
+        int oldPage = gridPage;
+        if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
+          galleryIndex++;
+        } else if (ev.type == INPUT_ENC_CCW && galleryIndex > 0) {
+          galleryIndex--;
+        }
+        gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+        if (gridPage != oldPage) {
+          // Page changed — full grid redraw
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (galleryIndex != oldIdx) {
+          // Same page — just move the cursor border
+          int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
+          int oldLocal = oldIdx - pageStart;
+          int newLocal = galleryIndex - pageStart;
+          clearGridCursor(oldLocal % GRID_COLS, oldLocal / GRID_COLS);
+          drawGridCursor(newLocal % GRID_COLS, newLocal / GRID_COLS, TFT_CYAN);
+        }
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        // Drill down to detail view
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_PHOTO_VIEW;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_LONG) {
+        freeGalleryFiles();
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_TYPE;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+    }
+
+    case STATE_GALLERY_PHOTO_VIEW:
+      // Detail view: CW/CCW = prev/next, CLICK = delete, LONG = back to grid
+      if (ev.type == INPUT_ENC_CW) {
+        if (galleryIndex < galleryFileCount - 1) {
+          galleryIndex++;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else if (ev.type == INPUT_ENC_CCW) {
+        if (galleryIndex > 0) {
+          galleryIndex--;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        deleteSelection = 0;
+        galleryNeedsRedraw = true;
+        appState = STATE_DELETE_CONFIRM;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_LONG) {
+        // Return to grid, update gridPage to match current index
+        gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_PHOTOS;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+
+    case STATE_GALLERY_VIDEOS: {
+      // Video grid view
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        int oldIdx = galleryIndex;
+        int oldPage = gridPage;
+        if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
+          galleryIndex++;
+        } else if (ev.type == INPUT_ENC_CCW && galleryIndex > 0) {
+          galleryIndex--;
+        }
+        gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+        if (gridPage != oldPage) {
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (galleryIndex != oldIdx) {
+          int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
+          int oldLocal = oldIdx - pageStart;
+          int newLocal = galleryIndex - pageStart;
+          clearGridCursor(oldLocal % GRID_COLS, oldLocal / GRID_COLS);
+          drawGridCursor(newLocal % GRID_COLS, newLocal / GRID_COLS, TFT_CYAN);
+        }
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        // Drill down to video detail view
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_VIDEO_VIEW;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_LONG) {
+        freeGalleryFiles();
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_TYPE;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+    }
+
+    case STATE_GALLERY_VIDEO_VIEW:
+      // Video detail view: CW/CCW = prev/next, CLICK = play, LONG = back to grid
+      if (ev.type == INPUT_ENC_CW) {
+        if (galleryIndex < galleryFileCount - 1) {
+          galleryIndex++;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else if (ev.type == INPUT_ENC_CCW) {
+        if (galleryIndex > 0) {
+          galleryIndex--;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        appState = STATE_VIDEO_PLAYING;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_LONG) {
+        gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+        galleryNeedsRedraw = true;
+        appState = STATE_GALLERY_VIDEOS;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+
+    case STATE_DELETE_CONFIRM:
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        deleteSelection = 1 - deleteSelection;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        if (deleteSelection == 1 && galleryFileCount > 0) {
+          // Delete the file (photos or videos)
+          bool ok = false;
+          if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+            ok = SD.remove(galleryFiles[galleryIndex]);
+            xSemaphoreGive(spiMutex);
+          }
+          Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
+          if (ok) {
+            thumbRemoveFile(galleryFiles[galleryIndex]);
+            free(galleryFiles[galleryIndex]);
+            for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
+              galleryFiles[i] = galleryFiles[i + 1];
+            }
+            galleryFileCount--;
+            if (galleryIndex >= galleryFileCount && galleryIndex > 0) galleryIndex--;
+          }
+          // Return to grid view (or type selector if empty)
+          if (galleryFileCount > 0) {
+            gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+            appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTOS : STATE_GALLERY_VIDEOS;
+          } else {
+            freeGalleryFiles();
+            appState = STATE_GALLERY_TYPE;
+          }
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else {
+          // "Cancel" selected (deleteSelection == 0): back to the detail view
+          appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTO_VIEW : STATE_GALLERY_VIDEO_VIEW;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else if (ev.type == INPUT_ENC_LONG) {
+        // Cancel — go back to detail view
+        appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTO_VIEW : STATE_GALLERY_VIDEO_VIEW;
+        galleryNeedsRedraw = true;
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      }
+      break;
+
+    case STATE_SETTINGS: {
+      // Settings menu: browse or edit camera parameters.
+      // settingsIndex is the row on screen; sid is the setting it shows.
+      const int sid = settingId(settingsIndex);
+      if (!settingsEditing) {
+        // Browsing mode: CW/CCW move highlight, CLICK enters edit
+        if (ev.type == INPUT_ENC_CW) {
+          settingsIndex = (settingsIndex + 1) % SETTINGS_COUNT;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (ev.type == INPUT_ENC_CCW) {
+          settingsIndex = (settingsIndex + SETTINGS_COUNT - 1) % SETTINGS_COUNT;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (ev.type == INPUT_ENC_CLICK && sid == SET_ID_TOUCH_CAL) {
+          // Touch calibration (index 16) — runs immediately, no edit mode
+          runTouchCalibration();
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (ev.type == INPUT_ENC_CLICK) {
+          resetCounterConfirm = 0;  // safety: always start at "No"
+          settingsEditing = true;
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (ev.type == INPUT_ENC_LONG) {
+          // Save and return to main menu
+          saveCameraSettings();
+          galleryNeedsRedraw = true;
+          menuMainSelection = 0;
+          appState = STATE_MENU_MAIN;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+      } else {
+        // Editing mode: CW/CCW adjust value, CLICK confirms
+
+        // Special case: counter reset (index 12) — action-type setting
+        if (sid == 12) {
+          if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+            resetCounterConfirm = 1 - resetCounterConfirm;
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          } else if (ev.type == INPUT_ENC_CLICK) {
+            if (resetCounterConfirm == 1) {
+              // Execute counter reset
+              pictureNumber = 0;
+              videoNumber = 0;
+              { Preferences p; p.begin("cnt", false); p.putInt("pic", 0); p.putInt("vid", 0); p.end(); }
+              Serial.println("[NVS] File counters reset to 0.");
+
+              // Show warning on TFT
+              settingsEditing = false;
+              resetCounterConfirm = 0;
+              if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+                // Full-screen notice (the Settings screen is on the 480x320 layout)
+                tft.fillScreen(TFT_BLACK);
+                uiDrawHeader("COUNTERS RESET", TFT_GREEN, false);
+                tft.setTextDatum(middle_center);
+                tft.setFont(&fonts::FreeSansBold18pt7b);
+                tft.setTextColor(TFT_RED);
+                tft.drawString("WARNING", SCREEN_W / 2, 100);
+                tft.setFont(&fonts::FreeSans12pt7b);
+                tft.setTextColor(TFT_WHITE);
+                tft.drawString("Photos and videos now start again at 0,", SCREEN_W / 2, 150);
+                tft.drawString("so the gallery order will be wrong.", SCREEN_W / 2, 178);
+                tft.setTextColor(TFT_CYAN);
+                tft.drawString("Back up your files via WiFi,", SCREEN_W / 2, 226);
+                tft.drawString("then delete them from the SD card.", SCREEN_W / 2, 254);
+                uiResetFont();
+                tft.setTextDatum(top_left);
+                xSemaphoreGive(spiMutex);
+              }
+              vTaskDelay(pdMS_TO_TICKS(4000));
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            } else {
+              // "No" selected — cancel
+              settingsEditing = false;
+              resetCounterConfirm = 0;
+              galleryNeedsRedraw = true;
+              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            }
+          } else if (ev.type == INPUT_ENC_LONG) {
+            // Cancel
+            settingsEditing = false;
+            resetCounterConfirm = 0;
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          }
+          break;  // handled — skip normal val logic
+        }
+
+        // Special case: WiFi reset (index 15) — action-type setting, same flow
+        if (sid == 15) {
+          if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+            resetCounterConfirm = 1 - resetCounterConfirm;
+          } else if (ev.type == INPUT_ENC_CLICK) {
+            if (resetCounterConfirm == 1) resetWiFiCredentials();
+            settingsEditing = false;
+            resetCounterConfirm = 0;
+          } else if (ev.type == INPUT_ENC_LONG) {
+            settingsEditing = false;
+            resetCounterConfirm = 0;
+          }
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          break;  // handled — skip normal val logic
+        }
+
+        int *val = nullptr;
+        int lo = 0, hi = 0;
+        switch (sid) {
+          case 0: val = &camSettings.brightness;    lo = -2; hi = 2; break;
+          case 1: val = &camSettings.contrast;      lo = -2; hi = 2; break;
+          case 2: val = &camSettings.saturation;    lo = -2; hi = 2; break;
+          case 3: val = &camSettings.ae_level;      lo = -2; hi = 2; break;
+          case 4: val = &camSettings.wb_mode;       lo = 0;  hi = 4; break;
+          case 5: val = &camSettings.special_effect; lo = 0; hi = 6; break;
+          case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
+          case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
+          case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
+          case 9: val = &camSettings.timelapse_interval; break;
+          case 10: val = &camSettings.rec_max_seconds;  break;
+          case 11: val = &camSettings.flashlight_on; lo = 0; hi = 1; break;
+          case 13: val = &camSettings.selftimer_seconds; break;
+          case 14: val = &camSettings.slideshow_interval; break;
+        }
+        if (val) {
+          if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+            bool cw = (ev.type == INPUT_ENC_CW);
+            if (sid == SET_ID_PHOTO_Q) {
+              // Photo Quality levels, worst to best: + = better quality
+              int li = photoQualityLevel(*val);
+              if (cw && li < PHOTO_QUALITY_COUNT - 1) li++;
+              else if (!cw && li > 0) li--;
+              *val = PHOTO_QUALITY_LEVELS[li];
+            } else if (sid == 9) {
+              // Timelapse interval: step through presets
+              static const int p[] = {5,10,15,30,60,120,300,600};
+              int n = 8, ci = 0;
+              for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
+              if (cw && ci < n-1) *val = p[ci+1];
+              else if (!cw && ci > 0) *val = p[ci-1];
+            } else if (sid == 10) {
+              // Rec duration limit: step through presets
+              static const int p[] = {0,30,60,120,300,600,900};
+              int n = 7, ci = 0;
+              for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
+              if (cw && ci < n-1) *val = p[ci+1];
+              else if (!cw && ci > 0) *val = p[ci-1];
+            } else if (sid == 13) {
+              // Self-timer: 0 (off), 3, 5, 10 seconds
+              static const int sp[] = {0, 3, 5, 10};
+              int sn = 4, sci = 0;
+              for (int i = 0; i < sn; i++) { if (sp[i] >= *val) { sci = i; break; } if (i == sn-1) sci = sn-1; }
+              if (cw && sci < sn-1) *val = sp[sci+1];
+              else if (!cw && sci > 0) *val = sp[sci-1];
+            } else if (sid == 14) {
+              // Slideshow interval: 3, 5, 10 seconds
+              static const int slp[] = {3, 5, 10};
+              int sln = 3, slci = 0;
+              for (int i = 0; i < sln; i++) { if (slp[i] >= *val) { slci = i; break; } if (i == sln-1) slci = sln-1; }
+              if (cw && slci < sln-1) *val = slp[slci+1];
+              else if (!cw && slci > 0) *val = slp[slci-1];
+            } else {
+              // Linear range settings
+              if (cw) { if (*val < hi) (*val)++; }
+              else { if (*val > lo) (*val)--; }
+            }
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          } else if (ev.type == INPUT_ENC_CLICK) {
+            // Confirm edit — save to NVS immediately
+            settingsEditing = false;
+            saveCameraSettings();
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          } else if (ev.type == INPUT_ENC_LONG) {
+            // Cancel edit — revert to saved
+            loadCameraSettings();
+            settingsEditing = false;
+            galleryNeedsRedraw = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+          }
+        }
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
 // ================= TASK: INPUT HANDLER (Core 0, Priority 2) =================
 //
 // Queue-based input pipeline.
@@ -380,15 +988,21 @@ static void taskSDMonitor(void *pvParameters) {
 // Encoder ISRs push CW/CCW/CLICK/LONG directly; shutter button is polled here.
 //
 // State machine:
-//   IDLE -> ENC_CLICK -> MENU_MAIN -> (Gallery | WiFi | Settings | Exit)
+//   IDLE -> ENC_CLICK -> MENU_MAIN -> (Gallery | WiFi | Settings | Timelapse | Slideshow | back)
 //   ENC_LONG = universal "go back one level"
 //   SHUTTER short = photo (IDLE), stop recording, or emergency exit from any menu
 //   SHUTTER long  = start recording (from IDLE or any menu — auto-exits first)
 //
 // Boot button disabled in Phase 10 — mirror toggle and WiFi entry handled via encoder menu.
+// The physical shutter button or a finger held on the viewfinder (touch).
+static inline bool shutterIsPressed() {
+  return digitalRead(SHUTTER_BTN_PIN_2) == LOW || touchShutterDown.load();
+}
+
 static void taskInput(void *pvParameters) {
   bool lastShutter = HIGH;
   unsigned long shutterPressTime = 0;
+  bool pressBeganRecording = false;  // press started while already recording (= a stop press)
 
   auto sendEvent = [](InputEventType t) {
     InputEvent e = { t };
@@ -396,25 +1010,37 @@ static void taskInput(void *pvParameters) {
 #if DEBUG_INPUT
     static const char* const names[] = {
       "BTN_SHORT", "BTN_LONG",
-      "ENC_CW",   "ENC_CCW",  "ENC_CLICK",  "ENC_LONG"
+      "ENC_CW",   "ENC_CCW",  "ENC_CLICK",  "ENC_LONG",
+      "TOUCH_TAP", "TOUCH_SWIPE", "TOUCH_CAL"
     };
-    Serial.printf("[INPUT] %s\n", (t < 6) ? names[t] : "?");
+    Serial.printf("[INPUT] %s\n", (t < 9) ? names[t] : "?");
 #endif
   };
 
   while (true) {
-    bool shutterNow = digitalRead(SHUTTER_BTN_PIN_2);
+    bool shutterNow = shutterIsPressed() ? LOW : HIGH;
 
     // ── SHUTTER press edge ──
     if (lastShutter == HIGH && shutterNow == LOW) {
       shutterPressTime = millis();
+      pressBeganRecording = (appState == STATE_RECORDING);
     }
 
     // ── SHUTTER release edge ──
     if (lastShutter == LOW && shutterNow == HIGH) {
       unsigned long dur = millis() - shutterPressTime;
 
-      if (dur < 1000) {
+      if (appState == STATE_RECORDING) {
+        // Any press stops recording (after the 2 s minimum), short or long. While
+        // recording the touch is read only ~5x/s, so its release is seen ~0.6 s
+        // late and a normal tap on STOP looked like a long press and was ignored.
+        // Only a press that began during recording: releasing the hold that
+        // started it must not stop it.
+        if (pressBeganRecording && millis() - recordingStartTime > 2000) {
+          xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
+          sendEvent(INPUT_BTN_SHORT);
+        }
+      } else if (dur < 1000) {
         // Short press
         if (appState == STATE_IDLE) {
           // Take photo — respect self-timer if configured
@@ -442,10 +1068,6 @@ static void taskInput(void *pvParameters) {
         } else if (appState == STATE_SELFTIMER_COUNTDOWN) {
           // Shutter press during countdown cancels it
           appState = STATE_IDLE;
-        } else if (appState == STATE_RECORDING && millis() - recordingStartTime > 2000) {
-          // Stop recording
-          xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
-          sendEvent(INPUT_BTN_SHORT);
         } else if (appState == STATE_TIMELAPSE) {
           // Safe exit: use intermediate state so runTimelapse() handles camera cleanup.
           // Don't call emergencyExitToIdle() — it would race with camera ops in runTimelapse.
@@ -499,7 +1121,7 @@ static void taskInput(void *pvParameters) {
           sendEvent(INPUT_BTN_LONG);
           xEventGroupSetBits(appEvents, EVT_START_RECORDING);
           // wait for state change to avoid re-trigger
-          while (appState == STATE_IDLE && digitalRead(SHUTTER_BTN_PIN_2) == LOW) {
+          while (appState == STATE_IDLE && shutterIsPressed()) {
             vTaskDelay(pdMS_TO_TICKS(50));
           }
           shutterPressTime = 0;  // re-arm
@@ -517,479 +1139,30 @@ static void taskInput(void *pvParameters) {
         appState != STATE_SLIDESHOW && appState != STATE_SELFTIMER_COUNTDOWN) {
       InputEvent ev;
       while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
+        if (ev.type == INPUT_TOUCH_CALIBRATE) {
+          // Shortcut from the viewfinder: open Settings (stops the camera, static
+          // screen) and run the "Touch Calib" row, as if navigated by hand.
+          if (appState == STATE_IDLE) {
+            InputEvent click = { INPUT_ENC_CLICK, 0, 0 };
+            handleNavEvent(click);                 // IDLE -> main menu
+            menuMainSelection = 2;
+            handleNavEvent(click);                 // menu -> Settings
+            settingsIndex = settingRow(SET_ID_TOUCH_CAL);
+            handleNavEvent(click);                 // Touch Calib row -> calibrate
+          }
+          continue;
+        }
+        if (ev.type == INPUT_TOUCH_TAP || ev.type == INPUT_TOUCH_SWIPE) {
+          // Touch: map the gesture onto the equivalent encoder events for this screen.
+          InputEvent tev[3];
+          int n = translateTouch(ev, tev, 3);
+          for (int k = 0; k < n; k++) handleNavEvent(tev[k]);
+          continue;
+        }
         if (ev.type != INPUT_ENC_CW && ev.type != INPUT_ENC_CCW &&
             ev.type != INPUT_ENC_CLICK && ev.type != INPUT_ENC_LONG) continue;
 
-        switch (appState) {
-          case STATE_IDLE:
-            if (ev.type == INPUT_ENC_CLICK) {
-              // Menu is always accessible regardless of SD state.
-              // SD checks happen per-item (Gallery, WiFi) inside STATE_MENU_MAIN.
-              menuMainSelection = 0;
-              enterMenuMain();
-            }
-            break;
-
-          case STATE_MENU_MAIN:
-            if (ev.type == INPUT_ENC_CW) {
-              menuMainSelection = (menuMainSelection + 1) % MENU_MAIN_ITEMS;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_CCW) {
-              menuMainSelection = (menuMainSelection + MENU_MAIN_ITEMS - 1) % MENU_MAIN_ITEMS;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              switch (menuMainSelection) {
-                case 0: // Gallery — requires SD
-                  if (!globalSDState.isMounted) {
-                    showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                    break;
-                  }
-                  galleryTypeSelection = 0;
-                  galleryNeedsRedraw = true;
-                  appState = STATE_GALLERY_TYPE;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  break;
-                case 1: // WiFi — requires SD
-                  if (!globalSDState.isMounted) {
-                    showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                    break;
-                  }
-                  startWiFiMode();
-                  break;
-                case 2: // Settings — no SD needed
-                  settingsIndex = 0;
-                  settingsEditing = false;
-                  galleryNeedsRedraw = true;
-                  appState = STATE_SETTINGS;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  break;
-                case 3: // Timelapse — requires SD
-                  if (!globalSDState.isMounted) {
-                    showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                    break;
-                  }
-                  appState = STATE_TIMELAPSE;
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  break;
-                case 4: // Slideshow — requires SD
-                  if (!globalSDState.isMounted) {
-                    showTFTMessage("SD REQUIRED!", TFT_RED, 2000);
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                    break;
-                  }
-                  appState = STATE_SLIDESHOW;
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  break;
-                case 5: // Exit
-                  exitMenuToIdle();
-                  break;
-              }
-            } else if (ev.type == INPUT_ENC_LONG) {
-              exitMenuToIdle();
-            }
-            break;
-
-          case STATE_WIFI_MODE:
-            if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_ENC_LONG) {
-              stopWiFiMode();
-            }
-            break;
-
-          case STATE_GALLERY_TYPE:
-            if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-              galleryTypeSelection = 1 - galleryTypeSelection;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-                tft.fillRect(0, 200, 320, 20, TFT_BLACK);
-                tft.setTextDatum(middle_center);
-                tft.setTextSize(1);
-                tft.setTextColor(TFT_YELLOW);
-                tft.drawString("Scanning SD card...", tft.width() / 2, 210);
-                tft.setTextDatum(top_left);
-                xSemaphoreGive(spiMutex);
-              }
-              scanGalleryFiles(galleryTypeSelection == 1);
-              if (galleryFileCount > 0) {
-                galleryIndex = 0;
-                gridPage = 0;
-                galleryNeedsRedraw = true;
-                appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTOS : STATE_GALLERY_VIDEOS;
-              } else {
-                if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-                  tft.fillRect(0, 200, 320, 20, TFT_BLACK);
-                  tft.setTextDatum(middle_center);
-                  tft.setTextSize(1);
-                  tft.setTextColor(TFT_RED);
-                  tft.drawString("No files found", tft.width() / 2, 210);
-                  tft.setTextDatum(top_left);
-                  xSemaphoreGive(spiMutex);
-                }
-              }
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_LONG) {
-              freeGalleryFiles();
-              galleryNeedsRedraw = true;
-              menuMainSelection = 0;
-              appState = STATE_MENU_MAIN;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-
-          case STATE_GALLERY_PHOTOS: {
-            // Grid view: cursor moves between cells, page changes trigger full redraw
-            if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-              int oldIdx = galleryIndex;
-              int oldPage = gridPage;
-              if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
-                galleryIndex++;
-              } else if (ev.type == INPUT_ENC_CCW && galleryIndex > 0) {
-                galleryIndex--;
-              }
-              gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
-              if (gridPage != oldPage) {
-                // Page changed — full grid redraw
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (galleryIndex != oldIdx) {
-                // Same page — just move the cursor border
-                int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
-                int oldLocal = oldIdx - pageStart;
-                int newLocal = galleryIndex - pageStart;
-                clearGridCursor(oldLocal % GRID_COLS, oldLocal / GRID_COLS);
-                drawGridCursor(newLocal % GRID_COLS, newLocal / GRID_COLS, TFT_CYAN);
-              }
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              // Drill down to detail view
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_PHOTO_VIEW;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_LONG) {
-              freeGalleryFiles();
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_TYPE;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-          }
-
-          case STATE_GALLERY_PHOTO_VIEW:
-            // Detail view: CW/CCW = prev/next, CLICK = delete, LONG = back to grid
-            if (ev.type == INPUT_ENC_CW) {
-              if (galleryIndex < galleryFileCount - 1) {
-                galleryIndex++;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else if (ev.type == INPUT_ENC_CCW) {
-              if (galleryIndex > 0) {
-                galleryIndex--;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              deleteSelection = 0;
-              galleryNeedsRedraw = true;
-              appState = STATE_DELETE_CONFIRM;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_LONG) {
-              // Return to grid, update gridPage to match current index
-              gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_PHOTOS;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-
-          case STATE_GALLERY_VIDEOS: {
-            // Video grid view
-            if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-              int oldIdx = galleryIndex;
-              int oldPage = gridPage;
-              if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
-                galleryIndex++;
-              } else if (ev.type == INPUT_ENC_CCW && galleryIndex > 0) {
-                galleryIndex--;
-              }
-              gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
-              if (gridPage != oldPage) {
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (galleryIndex != oldIdx) {
-                int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
-                int oldLocal = oldIdx - pageStart;
-                int newLocal = galleryIndex - pageStart;
-                clearGridCursor(oldLocal % GRID_COLS, oldLocal / GRID_COLS);
-                drawGridCursor(newLocal % GRID_COLS, newLocal / GRID_COLS, TFT_CYAN);
-              }
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              // Drill down to video detail view
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_VIDEO_VIEW;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_LONG) {
-              freeGalleryFiles();
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_TYPE;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-          }
-
-          case STATE_GALLERY_VIDEO_VIEW:
-            // Video detail view: CW/CCW = prev/next, CLICK = play, LONG = back to grid
-            if (ev.type == INPUT_ENC_CW) {
-              if (galleryIndex < galleryFileCount - 1) {
-                galleryIndex++;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else if (ev.type == INPUT_ENC_CCW) {
-              if (galleryIndex > 0) {
-                galleryIndex--;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              appState = STATE_VIDEO_PLAYING;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_LONG) {
-              gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
-              galleryNeedsRedraw = true;
-              appState = STATE_GALLERY_VIDEOS;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-
-          case STATE_DELETE_CONFIRM:
-            if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-              deleteSelection = 1 - deleteSelection;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            } else if (ev.type == INPUT_ENC_CLICK) {
-              if (galleryTypeSelection == 1 && deleteSelection == 0) {
-                // Videos: "Play" selected
-                appState = STATE_VIDEO_PLAYING;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (deleteSelection == 1 && galleryFileCount > 0) {
-                // Delete the file (photos or videos)
-                bool ok = false;
-                if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-                  ok = SD.remove(galleryFiles[galleryIndex]);
-                  xSemaphoreGive(spiMutex);
-                }
-                Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
-                if (ok) {
-                  free(galleryFiles[galleryIndex]);
-                  for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
-                    galleryFiles[i] = galleryFiles[i + 1];
-                  }
-                  galleryFileCount--;
-                  if (galleryIndex >= galleryFileCount && galleryIndex > 0) galleryIndex--;
-                }
-                // Return to grid view (or type selector if empty)
-                if (galleryFileCount > 0) {
-                  gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
-                  appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTOS : STATE_GALLERY_VIDEOS;
-                } else {
-                  freeGalleryFiles();
-                  appState = STATE_GALLERY_TYPE;
-                }
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else {
-                // Photos: "Cancel" selected (deleteSelection == 0)
-                appState = STATE_GALLERY_PHOTO_VIEW;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else if (ev.type == INPUT_ENC_LONG) {
-              // Cancel — go back to detail view
-              appState = (galleryTypeSelection == 0) ? STATE_GALLERY_PHOTO_VIEW : STATE_GALLERY_VIDEO_VIEW;
-              galleryNeedsRedraw = true;
-              if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-            }
-            break;
-
-          case STATE_SETTINGS: {
-            // Settings menu: browse or edit camera parameters
-            if (!settingsEditing) {
-              // Browsing mode: CW/CCW move highlight, CLICK enters edit
-              if (ev.type == INPUT_ENC_CW) {
-                settingsIndex = (settingsIndex + 1) % SETTINGS_COUNT;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (ev.type == INPUT_ENC_CCW) {
-                settingsIndex = (settingsIndex + SETTINGS_COUNT - 1) % SETTINGS_COUNT;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (ev.type == INPUT_ENC_CLICK) {
-                resetCounterConfirm = 0;  // safety: always start at "No"
-                settingsEditing = true;
-                galleryNeedsRedraw = true;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              } else if (ev.type == INPUT_ENC_LONG) {
-                // Save and return to main menu
-                saveCameraSettings();
-                galleryNeedsRedraw = true;
-                menuMainSelection = 0;
-                appState = STATE_MENU_MAIN;
-                if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-              }
-            } else {
-              // Editing mode: CW/CCW adjust value, CLICK confirms
-
-              // Special case: counter reset (index 12) — action-type setting
-              if (settingsIndex == 12) {
-                if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-                  resetCounterConfirm = 1 - resetCounterConfirm;
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                } else if (ev.type == INPUT_ENC_CLICK) {
-                  if (resetCounterConfirm == 1) {
-                    // Execute counter reset
-                    pictureNumber = 0;
-                    videoNumber = 0;
-                    { Preferences p; p.begin("cnt", false); p.putInt("pic", 0); p.putInt("vid", 0); p.end(); }
-                    Serial.println("[NVS] File counters reset to 0.");
-
-                    // Show warning on TFT
-                    settingsEditing = false;
-                    resetCounterConfirm = 0;
-                    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-                      tft.fillScreen(TFT_BLACK);
-                      tft.setTextDatum(middle_center);
-                      tft.setTextSize(2);
-                      tft.setTextColor(TFT_GREEN);
-                      tft.drawString("Counters Reset!", tft.width() / 2, 40);
-                      tft.setTextSize(1);
-                      tft.setTextColor(TFT_YELLOW);
-                      tft.drawString("P:0  V:0", tft.width() / 2, 70);
-                      tft.setTextSize(2);
-                      tft.setTextColor(TFT_RED);
-                      tft.drawString("!! WARNING !!", tft.width() / 2, 110);
-                      tft.setTextSize(1);
-                      tft.setTextColor(TFT_WHITE);
-                      tft.drawString("Gallery will show wrong", tft.width() / 2, 140);
-                      tft.drawString("files after counter reset.", tft.width() / 2, 155);
-                      tft.setTextColor(TFT_CYAN);
-                      tft.drawString("Backup your photos/videos", tft.width() / 2, 180);
-                      tft.drawString("via WiFi, then delete them", tft.width() / 2, 195);
-                      tft.drawString("from SD card.", tft.width() / 2, 210);
-                      tft.setTextDatum(top_left);
-                      xSemaphoreGive(spiMutex);
-                    }
-                    vTaskDelay(pdMS_TO_TICKS(4000));
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  } else {
-                    // "No" selected — cancel
-                    settingsEditing = false;
-                    resetCounterConfirm = 0;
-                    galleryNeedsRedraw = true;
-                    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                  }
-                } else if (ev.type == INPUT_ENC_LONG) {
-                  // Cancel
-                  settingsEditing = false;
-                  resetCounterConfirm = 0;
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                }
-                break;  // handled — skip normal val logic
-              }
-
-              int *val = nullptr;
-              int lo = 0, hi = 0;
-              switch (settingsIndex) {
-                case 0: val = &camSettings.brightness;    lo = -2; hi = 2; break;
-                case 1: val = &camSettings.contrast;      lo = -2; hi = 2; break;
-                case 2: val = &camSettings.saturation;    lo = -2; hi = 2; break;
-                case 3: val = &camSettings.ae_level;      lo = -2; hi = 2; break;
-                case 4: val = &camSettings.wb_mode;       lo = 0;  hi = 4; break;
-                case 5: val = &camSettings.special_effect; lo = 0; hi = 6; break;
-                case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
-                case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
-                case 8: val = &camSettings.jpeg_quality;  lo = 4;  hi = 63; break;
-                case 9: val = &camSettings.timelapse_interval; break;
-                case 10: val = &camSettings.rec_max_seconds;  break;
-                case 11: val = &camSettings.flashlight_on; lo = 0; hi = 1; break;
-                case 13: val = &camSettings.selftimer_seconds; break;
-                case 14: val = &camSettings.slideshow_interval; break;
-              }
-              if (val) {
-                if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-                  bool cw = (ev.type == INPUT_ENC_CW);
-                  if (settingsIndex == 9) {
-                    // Timelapse interval: step through presets
-                    static const int p[] = {5,10,15,30,60,120,300,600};
-                    int n = 8, ci = 0;
-                    for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
-                    if (cw && ci < n-1) *val = p[ci+1];
-                    else if (!cw && ci > 0) *val = p[ci-1];
-                  } else if (settingsIndex == 10) {
-                    // Rec duration limit: step through presets
-                    static const int p[] = {0,30,60,120,300,600,900};
-                    int n = 7, ci = 0;
-                    for (int i = 0; i < n; i++) { if (p[i] >= *val) { ci = i; break; } if (i == n-1) ci = n-1; }
-                    if (cw && ci < n-1) *val = p[ci+1];
-                    else if (!cw && ci > 0) *val = p[ci-1];
-                  } else if (settingsIndex == 13) {
-                    // Self-timer: 0 (off), 3, 5, 10 seconds
-                    static const int sp[] = {0, 3, 5, 10};
-                    int sn = 4, sci = 0;
-                    for (int i = 0; i < sn; i++) { if (sp[i] >= *val) { sci = i; break; } if (i == sn-1) sci = sn-1; }
-                    if (cw && sci < sn-1) *val = sp[sci+1];
-                    else if (!cw && sci > 0) *val = sp[sci-1];
-                  } else if (settingsIndex == 14) {
-                    // Slideshow interval: 3, 5, 10 seconds
-                    static const int slp[] = {3, 5, 10};
-                    int sln = 3, slci = 0;
-                    for (int i = 0; i < sln; i++) { if (slp[i] >= *val) { slci = i; break; } if (i == sln-1) slci = sln-1; }
-                    if (cw && slci < sln-1) *val = slp[slci+1];
-                    else if (!cw && slci > 0) *val = slp[slci-1];
-                  } else {
-                    // Linear range settings
-                    if (cw) { if (*val < hi) (*val)++; }
-                    else { if (*val > lo) (*val)--; }
-                  }
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                } else if (ev.type == INPUT_ENC_CLICK) {
-                  // Confirm edit — save to NVS immediately
-                  settingsEditing = false;
-                  saveCameraSettings();
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                } else if (ev.type == INPUT_ENC_LONG) {
-                  // Cancel edit — revert to saved
-                  loadCameraSettings();
-                  settingsEditing = false;
-                  galleryNeedsRedraw = true;
-                  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
-                }
-              }
-            }
-            break;
-          }
-
-          default:
-            break;
-        }
+        handleNavEvent(ev);
       }
     }
 
@@ -1097,21 +1270,30 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
-    // ── Camera watchdog: periodic soft-reset to prevent AEC/AGC drift ──
+    // ── Camera watchdog: periodic re-anchor to prevent AEC/AGC drift ──
     // After long operation in low-light, the OV2640 gain algorithm can drift,
-    // causing a greenish/overexposed viewfinder. A silent reinit every 30 s
-    // in IDLE mode keeps the sensor anchored without any user-visible impact.
+    // causing a greenish/overexposed viewfinder. Every 30 s in IDLE the sensor
+    // settings and the AEC/AGC/AWB loops are re-applied over SCCB (a few ms).
+    // This used to be a full camera re-init, which froze the preview ~0.4 s
+    // every 30 s. If the drift comes back, restore initCamera() here.
     // Not applied during recording, photo capture, timelapse, or menu states.
     if (appState == STATE_IDLE) {
       unsigned long now = millis();
       if (camWdgLastReset == 0) {
         camWdgLastReset = now;                            // arm timer on first IDLE frame
       } else if (now - camWdgLastReset >= 30000UL) {
-        Serial.println("[CAM] Watchdog: soft-reset to prevent AEC/AGC drift");
         camWdgLastReset = now;
-        initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
-        vTaskDelay(pdMS_TO_TICKS(100));
-        continue;                                         // skip this frame's fb_get
+        sensor_t *s = esp_camera_sensor_get();
+        if (s) {
+          applySettings(s);
+          // Restart the auto loops from a clean state (off -> on)
+          s->set_exposure_ctrl(s, 0); s->set_exposure_ctrl(s, 1);
+          s->set_gain_ctrl(s, 0);     s->set_gain_ctrl(s, 1);
+          s->set_whitebal(s, 0);      s->set_whitebal(s, 1);
+          s->set_awb_gain(s, 1);
+          s->set_aec2(s, 1);
+          s->set_gainceiling(s, GAINCEILING_2X);          // as initCamera() for RGB565
+        }
       }
     } else {
       camWdgLastReset = 0;  // recording/photo/stopping — re-arm after returning to IDLE
@@ -1131,7 +1313,7 @@ static void taskCapture(void *pvParameters) {
     if ((bits & EVT_START_RECORDING) && appState == STATE_IDLE) {
       xEventGroupClearBits(appEvents, EVT_START_RECORDING | EVT_STOP_RECORDING | EVT_SD_STOP);
 
-      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, REC_JPEG_QUALITY);
+      initCamera(VIDEO_MODE, VIDEO_RESOLUTION, VIDEO_JPEG_QUALITY);
 
       bool started = false;
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -1142,6 +1324,8 @@ static void taskCapture(void *pvParameters) {
           path = "/vid_" + String(videoNumber) + ".avi";
         }
         Serial.printf("Video Start: %s\n", path.c_str());
+        strncpy(recVideoPath, path.c_str(), sizeof(recVideoPath) - 1);
+        recThumbLen = 0;
         videoFile = SD.open(path.c_str(), FILE_WRITE);
         if (videoFile) {
           videoNumber++;
@@ -1201,26 +1385,43 @@ static void taskCapture(void *pvParameters) {
       // show saved/error message
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         if (wasSdStop) {
-          tft.fillScreen(TFT_BLACK);
+          const int ox = vfOriginX(), oy = vfOriginY();
+          tft.fillRect(ox, oy, UI_W, UI_H, TFT_BLACK);
           tft.setTextSize(2);
           tft.setTextColor(TFT_RED);
-          tft.setCursor(20, 90);
+          tft.setCursor(ox + 20, oy + 90);
           tft.print("REC STOPPED");
-          tft.setCursor(20, 120);
+          tft.setCursor(ox + 20, oy + 120);
           tft.print(globalSDState.isMounted ? "SD FULL!" : "SD REMOVED!");
         } else {
-          tft.fillRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
-          tft.drawRoundRect(60, 85, 200, 50, 8, TFT_BLACK);
+          const int ox = vfOriginX(), oy = vfOriginY();
+          tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
+          tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLACK);
           tft.setTextSize(2);
           tft.setTextColor(TFT_BLACK);
-          tft.setCursor(68, 102);
+          tft.setCursor(ox + 68, oy + 102);
           tft.print("VIDEO SAVED #" + String(videoNumber - 1));
         }
         xSemaphoreGive(spiMutex);
       }
       Serial.println("Recording stopped.");
 
-      vTaskDelay(pdMS_TO_TICKS(1000));  // keep notification visible
+      // Gallery thumbnail from the saved copy of frame 12, while the banner is up
+      const uint32_t bannerShown = millis();
+      size_t thumbLen = recThumbLen.exchange(0);
+      if (!wasSdStop && thumbLen > 0) {
+        uint32_t fileSize = 0;
+        if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+          File vf = SD.open(recVideoPath, FILE_READ);
+          if (vf) { fileSize = vf.size(); vf.close(); }
+          xSemaphoreGive(spiMutex);
+        }
+        if (fileSize > 0) thumbSaveFromJpeg(recVideoPath, recThumbJpg, thumbLen, fileSize, true);
+      }
+
+      // keep the notification visible ~1 s in total
+      uint32_t shown = millis() - bannerShown;
+      if (shown < 1000) vTaskDelay(pdMS_TO_TICKS(1000 - shown));
 
       initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
       appState = STATE_IDLE;  // resume display after notification shown
@@ -1228,7 +1429,9 @@ static void taskCapture(void *pvParameters) {
     }
 
     // ---- Normal frame capture ----
+    const uint32_t tGet0 = micros();
     camera_fb_t *fb = esp_camera_fb_get();
+    if (DEBUG_PERF && fb) { perfGetUs += micros() - tGet0; perfGetN++; }
 
     if (!fb) {
       fail_count++;
@@ -1262,7 +1465,9 @@ static void taskCapture(void *pvParameters) {
       if (cs == STATE_IDLE || cs == STATE_RECORDING) {
         int ws = dispWriteSlot.load();
         if (ws != dispRendering.load() && fb->len <= DISP_BUF_SIZE && dispBuf[ws]) {
+          const uint32_t tCpy0 = micros();
           memcpy(dispBuf[ws], fb->buf, fb->len);
+          if (DEBUG_PERF) { perfCopyUs += micros() - tCpy0; perfCopyN++; }
           dispLen[ws] = fb->len;
           dispReadSlot.store(ws);
           dispWriteSlot.store(1 - ws);
@@ -1271,8 +1476,26 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
-    // Copy frame for recorder (if recording)
+    // Copy frame for recorder (if recording), paced to exactly TARGET_FPS.
+    // The AVI header declares TARGET_FPS and every frame carries 1/TARGET_FPS s of
+    // audio, so recording faster (the camera can now exceed it) would play back in
+    // slow motion with silence padding, and slower would drop audio. A fixed
+    // schedule (not "100 ms since the last one") keeps the average exact.
+    static uint32_t nextRecFrameMs = 0;
+    bool recThisFrame = false;
     if (appState == STATE_RECORDING && fb->format == PIXFORMAT_JPEG) {
+      const uint32_t now = millis(), period = 1000 / TARGET_FPS;
+      if (nextRecFrameMs == 0 || (int32_t)(now - nextRecFrameMs) > (int32_t)(2 * period)) {
+        nextRecFrameMs = now;                    // start, or fell far behind: resync
+      }
+      if ((int32_t)(now - nextRecFrameMs) >= 0) {
+        recThisFrame = true;
+        nextRecFrameMs += period;
+      }
+    } else {
+      nextRecFrameMs = 0;
+    }
+    if (recThisFrame) {
       if (xSemaphoreTake(recPoolFree, 0) == pdTRUE) {
         int idx = recPoolWriteIdx;
         recPoolWriteIdx = (recPoolWriteIdx + 1) % REC_POOL_SIZE;
@@ -1298,6 +1521,20 @@ static void taskCapture(void *pvParameters) {
       }
     }
 
+    // Auto-stop before the AVI index tables fill up (MAX_AVI_FRAMES frames, ~15 min
+    // at TARGET_FPS): past that point frames are not indexed and players cannot
+    // seek. A small margin covers the frames still queued for the recorder.
+    if (appState == STATE_RECORDING &&
+        (avi_total_frames >= MAX_AVI_FRAMES - REC_POOL_SIZE - 2 ||
+         avi_total_chunks >= MAX_AVI_CHUNKS - 2 * (REC_POOL_SIZE + 2))) {
+      static uint32_t lastLimitLog = 0;
+      if (millis() - lastLimitLog > 1000) {
+        lastLimitLog = millis();
+        Serial.printf("[REC] AVI index full (%d frames), auto-stopping.\n", avi_total_frames);
+      }
+      xEventGroupSetBits(appEvents, EVT_STOP_RECORDING);
+    }
+
     vTaskDelay(1);
   }
 }
@@ -1311,6 +1548,13 @@ static void taskDisplay(void *pvParameters) {
   while (true) {
     // wait for a new frame notification (200ms timeout for FPS update even if no frames)
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+
+    // Coming back to the camera from another screen: whoever left that screen
+    // cleared the panel, so the button column has to be redrawn.
+    AppState curState = appState;
+    static AppState lastLoopState = STATE_IDLE;
+    if (isCameraState(curState) && !isCameraState(lastLoopState)) vfPanelDirty = true;
+    lastLoopState = curState;
 
     // Don't render during photo/stopping/wifi — let notifications stay on screen
     if (appState == STATE_PHOTO || appState == STATE_STOPPING || appState == STATE_WIFI_MODE) {
@@ -1373,30 +1617,47 @@ static void taskDisplay(void *pvParameters) {
 
     dispRendering.store(rs);  // mark slot as being rendered
 
+    const uint32_t tLock0 = micros();
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      if (DEBUG_PERF) { perfLockUs += micros() - tLock0; perfLockN++; }
       tft.startWrite();
+      const bool rec  = (appState == STATE_RECORDING);
+      const int ox = vfOriginX(), oy = vfOriginY();
 
-      if (appState == STATE_RECORDING) {
-        tft.drawJpg(dispBuf[rs], dispLen[rs], 80, 80, 0, 0, 0, 0, 0.25f);
+      // Full-screen layout: (re)draw the button column when it is new or the
+      // recording state flips (shutter <-> stop, MENU dimmed while recording).
+      if (vfPanelDirty.exchange(false) || rec != vfPanelRec) {
+        // Entering or leaving recording: clear the whole left side (the recording
+        // preview is smaller, and its elapsed-time band sits below the preview)
+        if (rec != vfPanelRec) tft.fillRect(0, 0, VF_PANEL_X, SCREEN_H, TFT_BLACK);
+        vfPanelRec = rec;
+        drawVfSidePanel(rec);
+        drawVfStatus(fps, rec);
+      }
 
-        // blinking REC icon
-        if ((millis() / 500) % 2 == 0) tft.fillCircle(16, 16, 6, TFT_RED);
-        else tft.fillCircle(16, 16, 6, TFT_BLACK);
+      if (rec) {
+        // Recording frames are 480x320 JPEGs. 1/2 scale (240x160) uses the
+        // decoder's native downscaling, so it stays cheap; anything between 1/2
+        // and 1 needs a full decode and more SPI time, which the SD writer needs.
+        // Only every REC_PREVIEW_EVERY-th frame is drawn: decoding and pushing the
+        // preview holds the shared SPI bus the SD writer needs (experiment to see
+        // whether the recording frame rate goes up). FPS still counts every frame.
+        static uint32_t recPreviewCount = 0;
+        if ((recPreviewCount++ % REC_PREVIEW_EVERY) == 0) {
+          tft.drawJpg(dispBuf[rs], dispLen[rs], ox + (UI_W - 240) / 2, oy + (UI_H - 160) / 2, 240, 160, 0, 0, 0.5f);
+        }
 
-        // recording duration
-        unsigned long elapsed = (millis() - recordingStartTime) / 1000;
-        char timeStr[12];
-        snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", (int)(elapsed / 3600), (int)((elapsed % 3600) / 60), (int)(elapsed % 60));
-        tft.setTextSize(2);
-        tft.setTextColor(TFT_WHITE, TFT_BLACK);
-        tft.setCursor(30, 6);
-        tft.print(timeStr);
+        // REC dot + elapsed time in the button column; 4 Hz is enough for the
+        // blink and the seconds, and keeps SPI time for the preview.
+        static uint32_t lastRecStatus = 0;
+        uint32_t m = millis();
+        if (m - lastRecStatus >= 250) { lastRecStatus = m; drawVfStatus(fps, true); }
       }
       else {
-        // idle: RGB565 preview
-        for (int y = 0; y < 216; y++) {
-          tft.pushImage(0, y, 320, 1, (uint16_t *)(dispBuf[rs] + y * 320 * 2));
-        }
+        // idle: the whole 320x240 frame in one transfer
+        const uint32_t tPush0 = micros();
+        tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
+        if (DEBUG_PERF) { perfPushUs += micros() - tPush0; perfPushN++; }
       }
 
       tft.endWrite();
@@ -1411,37 +1672,26 @@ static void taskDisplay(void *pvParameters) {
     if (now - last_fps_time >= 1000) {
       fps = frame_count * 1000.0 / (now - last_fps_time);
       drawStatusBar(fps);
+      if (DEBUG_PERF && appState == STATE_IDLE) {
+        auto avg = [](uint32_t us, uint32_t n) { return n ? us / 1000.0f / n : 0.0f; };
+        Serial.printf("[PERF] fps %.1f | fb_get %.1f ms (x%lu) | copy %.1f ms | lock wait %.1f ms | push %.1f ms (x%lu)\n",
+                      fps, avg(perfGetUs, perfGetN), (unsigned long)perfGetN, avg(perfCopyUs, perfCopyN),
+                      avg(perfLockUs, perfLockN), avg(perfPushUs, perfPushN), (unsigned long)perfPushN);
+        perfGetUs = perfGetN = perfCopyUs = perfCopyN = perfLockUs = perfLockN = perfPushUs = perfPushN = 0;
+      }
       frame_count = 0;
       last_fps_time = now;
     }
   }
 }
 
-// Draws the persistent bottom status bar (FPS + version + SD indicator).
-// Called from taskDisplay whenever the 1-second FPS window elapses.
+// Refreshes the status block of the camera button column (FPS, SD, version).
+// Called from taskDisplay whenever the 1-second FPS window elapses; while
+// recording the block is refreshed from the render path instead.
 static void drawStatusBar(float fps) {
+  if (appState == STATE_RECORDING || !isCameraState(appState)) return;
   if (!xSemaphoreTake(spiMutex, pdMS_TO_TICKS(10))) return;
-
-  tft.fillRect(0, 216, 320, 24, TFT_BLACK);
-
-  // FPS — left side
-  tft.setTextSize(2);
-  tft.setCursor(8, 220);
-  tft.setTextColor(TFT_GREEN);
-  tft.printf("FPS: %.1f", fps);
-
-  // Firmware version — right-center
-  tft.setTextSize(1);
-  tft.setTextColor(0x4208);  // dim grey (RGB565)
-  tft.setCursor(218, 224);
-  tft.print(FIRMWARE_VERSION);
-
-  // SD status dot — far right
-  if (globalSDState.isMounted && !globalSDState.isFull)
-    tft.fillCircle(308, 228, 5, TFT_GREEN);
-  else
-    tft.fillCircle(308, 228, 5, TFT_RED);
-
+  drawVfStatus(fps, false);
   xSemaphoreGive(spiMutex);
 }
 
@@ -1471,20 +1721,30 @@ static void taskRecorder(void *pvParameters) {
         }
       }
 
-      // Read exactly one frame's worth of audio from the I2S DMA ring buffer.
+      // Drain all the audio captured since the previous frame (variable size, no
+      // zero padding: padding to a fixed 1/TARGET_FPS s per frame produced audible
+      // pops). The AVI audio stream is timed by its sample count and endAVI()
+      // derives the video rate from it, so the two stay in sync. Whatever does not
+      // fit in the buffer stays in the DMA ring for the next frame.
       size_t audio_bytes_read = 0;
       if (i2s_rx_handle && audioRecBuf) {
-        i2s_channel_read(i2s_rx_handle, audioRecBuf, AUDIO_BYTES_PER_FRAME,
-                         &audio_bytes_read, 0);
-        if (audio_bytes_read < AUDIO_BYTES_PER_FRAME) {
-          memset((uint8_t*)audioRecBuf + audio_bytes_read, 0,
-                 AUDIO_BYTES_PER_FRAME - audio_bytes_read);
-          audio_bytes_read = AUDIO_BYTES_PER_FRAME;
+        while (audio_bytes_read < AUDIO_REC_BUF_SIZE) {
+          size_t n = 0;
+          i2s_channel_read(i2s_rx_handle, (uint8_t*)audioRecBuf + audio_bytes_read,
+                           AUDIO_REC_BUF_SIZE - audio_bytes_read, &n, 0);
+          if (n == 0) break;
+          audio_bytes_read += n;
         }
+        audio_bytes_read &= ~(size_t)1;  // whole 16-bit samples
       }
 
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         if (videoFile) {
+          // Frame 12 is the gallery thumbnail frame: keep a copy for when we stop
+          if (avi_total_frames == 12 && recThumbJpg && rf.len <= REC_BUF_SIZE) {
+            memcpy(recThumbJpg, recPool[rf.idx], rf.len);
+            recThumbLen = rf.len;
+          }
           bool ok = writeAVIFrameFromBuf(videoFile, recPool[rf.idx], rf.len);
           if (ok && audio_bytes_read > 0) {
             writeAVIAudioChunk(videoFile, (uint8_t*)audioRecBuf, audio_bytes_read);
@@ -1521,25 +1781,31 @@ static void savePhotoHighRes() {
 
   // Show "HOLD ON..." — taskDisplay skips rendering during STATE_PHOTO
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRoundRect(60, 85, 200, 50, 8, TFT_BLUE);
-    tft.drawRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
+    const int ox = vfOriginX(), oy = vfOriginY();
+    tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLUE);
+    tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
     tft.setTextSize(2);
     tft.setTextColor(TFT_WHITE);
-    tft.setCursor(95, 102);
+    tft.setCursor(ox + 95, oy + 102);
     tft.print("HOLD ON...");
     xSemaphoreGive(spiMutex);
   }
 
   Serial.println("--- HD Mode Start ---");
 
-  initCamera(PHOTO_MODE, PHOTO_RESOLUTION, REC_JPEG_QUALITY);
+  char thumbPath[GALLERY_NAME_LEN] = "";   // saved photo, for its gallery thumbnail
+  uint32_t thumbFileSize = 0;
+  size_t thumbJpgLen = 0;
+  const uint32_t tPhotoStart = millis();   // for the timing log below
+  initCamera(PHOTO_MODE, PHOTO_RESOLUTION, camSettings.jpeg_quality);  // Settings > Photo Quality
 
   // warm up
   camera_fb_t *fb = NULL;
+  // fb_get blocks until the next frame, so no extra sleep: the 15 frames are
+  // the exposure warm-up, a delay between them only added ~300 ms.
   for (int i = 0; i < 15; i++) {
     fb = esp_camera_fb_get();
     if (fb) esp_camera_fb_return(fb);
-    vTaskDelay(20);
   }
 
   fb = esp_camera_fb_get();
@@ -1566,7 +1832,8 @@ static void savePhotoHighRes() {
           pictureNumber++;
           path = "/hd_pic_" + String(pictureNumber) + ".jpg";
         }
-        Serial.printf("Saving (%u bytes): %s\n", fb->len, path.c_str());
+        Serial.printf("Saving (%u bytes, quality %d): %s\n", fb->len, camSettings.jpeg_quality, path.c_str());
+        const uint32_t tWriteStart = millis();
 
         File file = SD.open(path.c_str(), FILE_WRITE);
         if (file) {
@@ -1585,10 +1852,20 @@ static void savePhotoHighRes() {
           if (writeOk && file.write(fb->buf + 2, remaining) != remaining) writeOk = false;
           file.close();
           if (writeOk) {
-            Serial.println("SUCCESS!");
+            // Capture = camera re-init + exposure warm-up + grab; write = SD only
+            Serial.printf("SUCCESS! capture %lu ms, SD write %lu ms\n",
+                          (unsigned long)(tWriteStart - tPhotoStart), (unsigned long)(millis() - tWriteStart));
             pictureNumber++;
             { Preferences p; p.begin("cnt", false); p.putInt("pic", pictureNumber); p.end(); }
             saved = true;
+            // Keep a copy of the JPEG to build the gallery thumbnail after the
+            // camera is back in viewfinder mode (dispBuf[0] is idle in STATE_PHOTO)
+            if (fb->len <= DISP_BUF_SIZE && dispBuf[0]) {
+              memcpy(dispBuf[0], fb->buf, fb->len);
+              thumbJpgLen = fb->len;
+              thumbFileSize = fb->len + exifLen;
+              strncpy(thumbPath, path.c_str(), sizeof(thumbPath) - 1);
+            }
           } else {
             Serial.printf("[ERR] Photo write incomplete (EXIF inject)\n");
             writeErr = true;
@@ -1610,21 +1887,22 @@ static void savePhotoHighRes() {
 
     // Show result on TFT — separate mutex take
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      const int ox = vfOriginX(), oy = vfOriginY();
       if (saved) {
-        tft.fillRoundRect(60, 85, 200, 50, 8, TFT_WHITE);
-        tft.drawRoundRect(60, 85, 200, 50, 8, TFT_BLACK);
+        tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
+        tft.drawRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_BLACK);
         tft.setTextSize(2);
         tft.setTextColor(TFT_BLACK);
-        tft.setCursor(75, 102);
+        tft.setCursor(ox + 75, oy + 102);
         tft.print("PIC SAVED #" + String(pictureNumber - 1));
       } else if (writeErr) {
         tft.setTextSize(2);
-        tft.setCursor(10, 10);
+        tft.setCursor(ox + 10, oy + 10);
         tft.setTextColor(TFT_RED, TFT_BLACK);
         tft.print("WRITE ERROR");
       } else if (sdLost) {
         tft.setTextSize(2);
-        tft.setCursor(10, 10);
+        tft.setCursor(ox + 10, oy + 10);
         tft.setTextColor(TFT_RED, TFT_BLACK);
         tft.print("SD CONNECTION LOST");
       }
@@ -1634,13 +1912,20 @@ static void savePhotoHighRes() {
 
   Serial.println("--- Returning to Idle Mode ---");
 
-  // Keep notification visible for 1 second (STATE_PHOTO blocks taskDisplay)
-  vTaskDelay(pdMS_TO_TICKS(1000));
-
   // LED off — flashlight is only active during capture/recording
   digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
+  // Re-init the viewfinder camera while the result banner is on screen (STATE_PHOTO
+  // keeps taskDisplay from drawing over it), and keep the banner up for at least
+  // PHOTO_BANNER_MS in total. Before, a fixed 1 s wait came first and the re-init
+  // after it, so the viewfinder came back ~0.5 s later than needed.
+  const uint32_t bannerShown = millis();
   initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+  // Gallery thumbnail, also while the banner is up (~0.3 s decode + save)
+  if (thumbJpgLen > 0) thumbSaveFromJpeg(thumbPath, dispBuf[0], thumbJpgLen, thumbFileSize);
+  const uint32_t PHOTO_BANNER_MS = 800;
+  uint32_t elapsed = millis() - bannerShown;
+  if (elapsed < PHOTO_BANNER_MS) vTaskDelay(pdMS_TO_TICKS(PHOTO_BANNER_MS - elapsed));
   appState = STATE_IDLE;
 }
 
@@ -1681,11 +1966,11 @@ void initCamera(pixformat_t format, framesize_t size, int jpeg_quality) {
 // ================= MICROPHONE =================
 void initMicrophone() {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  // DMA geometry tuned for exact per-frame audio drain:
+  // DMA geometry: the recorder drains whatever is available once per video frame.
   //   dma_frame_num=160 -> 160 x 2 bytes = 320 bytes per DMA slot (fills in 10 ms)
-  //   AUDIO_BYTES_PER_FRAME (3200) / 320 = 10 slots -> drains in exact multiples
-  //   dma_desc_num=16   -> 16 x 320 = 5120 bytes total buffer = 160 ms capacity
-  chan_cfg.dma_desc_num  = 16;
+  //   dma_desc_num=32   -> 32 x 320 = 10240 bytes = 320 ms capacity, so an SD write
+  //   stall of a few frames does not overflow the ring (lost audio = clicks).
+  chan_cfg.dma_desc_num  = 32;
   chan_cfg.dma_frame_num = 160;
   chan_cfg.auto_clear    = true;
 
@@ -1731,6 +2016,42 @@ void deinitMicrophone() {
 // Encoder events consumed directly from inputEventQueue (like video playback).
 // Exit via: ENC_LONG, shutter button (appState changed externally by taskInput),
 // or SD card removal.
+// ---- Timelapse screen (480x320). Caller holds spiMutex for both. ----
+static void drawTimelapseButtons(bool paused) {
+  uiDrawTile(TL_PAUSE_BTN, paused ? "Resume" : "Pause", "", TFT_YELLOW, false);
+  uiDrawTile(TL_STOP_BTN, "Stop", "", TFT_RED, false);
+}
+
+// Status, big countdown (remaining < 0 = none), counters and last save result.
+static void drawTimelapseStatus(const char *status, uint16_t statusColor, int remaining,
+                                int photos, int interval, unsigned long elapsedSec,
+                                const char *lastMsg, uint16_t lastMsgColor) {
+  tft.fillRect(0, UI_HEADER_H, SCREEN_W, TL_PAUSE_BTN.y - UI_HEADER_H - 2, TFT_BLACK);
+  tft.setTextDatum(middle_center);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextColor(statusColor);
+  tft.drawString(status, SCREEN_W / 2, 80);
+  if (remaining >= 0) {
+    char c[8];
+    snprintf(c, sizeof(c), "%d", remaining);
+    tft.setFont(&fonts::Font7);              // 7-segment digits
+    tft.setTextColor(TFT_GREEN);
+    tft.drawString(c, SCREEN_W / 2, 136);
+  }
+  char info[48];
+  snprintf(info, sizeof(info), "Photos: %d     Interval: %ds     %02lu:%02lu",
+           photos, interval, elapsedSec / 60, elapsedSec % 60);
+  tft.setFont(&fonts::FreeSans12pt7b);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(info, SCREEN_W / 2, 196);
+  if (lastMsg && lastMsg[0]) {
+    tft.setFont(&fonts::FreeSans9pt7b);
+    tft.setTextColor(lastMsgColor);
+    tft.drawString(lastMsg, SCREEN_W / 2, 226);
+  }
+  uiResetFont();
+}
+
 static void runTimelapse() {
   int interval = camSettings.timelapse_interval;
   if (interval < 1) interval = 10;
@@ -1754,38 +2075,33 @@ static void runTimelapse() {
   unsigned long lastCaptureTime = 0;  // 0 = capture immediately on first iteration
   unsigned long lastDisplayUpdate = 0;
 
-  // Draw initial UI chrome (title + footer — redrawn only once)
+  // Static chrome: header + Pause / Stop buttons (redrawn when pause toggles)
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("TIMELAPSE", tft.width() / 2, 16);
-    tft.setTextDatum(top_left);
+    uiDrawHeader("TIMELAPSE", TFT_CYAN, true);
+    drawTimelapseButtons(false);
     xSemaphoreGive(spiMutex);
   }
+  char lastMsg[32] = "";
+  uint16_t lastMsgColor = TFT_GREEN;
 
   while (appState == STATE_TIMELAPSE && !tlStopped) {
-    // ── Consume encoder events ──
+    // ── Input: click / Pause = pause-resume; long press, Stop or back = stop ──
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK) {
+      bool tap = (ev.type == INPUT_TOUCH_TAP);
+      if (ev.type == INPUT_ENC_LONG ||
+          (tap && (TL_STOP_BTN.contains(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y)))) {
+        tlStopped = true;
+      } else if (ev.type == INPUT_ENC_CLICK || (tap && TL_PAUSE_BTN.contains(ev.x, ev.y))) {
         paused = !paused;
-        // Immediate visual feedback for pause toggle
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-          tft.setTextDatum(middle_center);
-          tft.setTextSize(3);
-          if (paused) {
-            tft.setTextColor(TFT_YELLOW);
-            tft.drawString("PAUSED", tft.width() / 2, 70);
-          }
-          tft.setTextDatum(top_left);
+          drawTimelapseButtons(paused);
+          if (paused) drawTimelapseStatus("PAUSED", TFT_YELLOW, -1, captureCount, interval,
+                                          (millis() - startTime) / 1000, lastMsg, lastMsgColor);
           xSemaphoreGive(spiMutex);
         }
         lastDisplayUpdate = 0; // force redraw on resume
-      } else if (ev.type == INPUT_ENC_LONG) {
-        tlStopped = true;
       }
     }
     if (tlStopped) break;
@@ -1805,18 +2121,16 @@ static void runTimelapse() {
     if (sinceCapture >= (unsigned long)interval * 1000) {
       // Show capturing indicator
       if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-        tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(2);
-        tft.setTextColor(TFT_GREEN);
-        tft.drawString("CAPTURING...", tft.width() / 2, 70);
-        tft.setTextDatum(top_left);
+        drawTimelapseStatus("CAPTURING...", TFT_GREEN, 0, captureCount, interval,
+                            (millis() - startTime) / 1000, lastMsg, lastMsgColor);
         xSemaphoreGive(spiMutex);
       }
 
       camera_fb_t *fb = esp_camera_fb_get();
       if (fb) {
         bool saved = false;
+        char tlThumbPath[GALLERY_NAME_LEN] = "";
+        uint32_t tlThumbSize = 0;
         if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
           if (globalSDState.isMounted) {
             String path = "/hd_pic_" + String(pictureNumber) + ".jpg";
@@ -1843,6 +2157,8 @@ static void runTimelapse() {
                 captureCount++;
                 saved = true;
                 Serial.printf("[TL] Saved: %s (%u bytes)\n", path.c_str(), fb->len);
+                strncpy(tlThumbPath, path.c_str(), sizeof(tlThumbPath) - 1);
+                tlThumbSize = fb->len + exifLen;
               } else {
                 Serial.printf("[TL] Write incomplete (EXIF inject)\n");
               }
@@ -1850,24 +2166,17 @@ static void runTimelapse() {
           }
           xSemaphoreGive(spiMutex);
         }
+        // Gallery thumbnail straight from the frame (~0.3 s; the interval is >= 5 s)
+        if (saved) thumbSaveFromJpeg(tlThumbPath, fb->buf, fb->len, tlThumbSize);
         esp_camera_fb_return(fb);
 
-        // Show save result
-        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          tft.fillRect(0, 140, 320, 20, TFT_BLACK);
-          tft.setTextDatum(middle_center);
-          tft.setTextSize(1);
-          if (saved) {
-            tft.setTextColor(TFT_GREEN);
-            char msg[32];
-            snprintf(msg, sizeof(msg), "PIC #%d saved", pictureNumber - 1);
-            tft.drawString(msg, tft.width() / 2, 150);
-          } else {
-            tft.setTextColor(TFT_RED);
-            tft.drawString("Save failed!", tft.width() / 2, 150);
-          }
-          tft.setTextDatum(top_left);
-          xSemaphoreGive(spiMutex);
+        // Remember the save result; it is shown with the next status refresh
+        if (saved) {
+          snprintf(lastMsg, sizeof(lastMsg), "Last: hd_pic_%d.jpg saved", pictureNumber - 1);
+          lastMsgColor = TFT_GREEN;
+        } else {
+          snprintf(lastMsg, sizeof(lastMsg), "Save failed!");
+          lastMsgColor = TFT_RED;
         }
 
         // SD removed during timelapse — stop
@@ -1891,34 +2200,8 @@ static void runTimelapse() {
       }
 
       if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-        // Countdown
-        tft.fillRect(0, 50, 320, 40, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(3);
-        tft.setTextColor(TFT_GREEN);
-        char countBuf[8];
-        snprintf(countBuf, sizeof(countBuf), "%d", remaining);
-        tft.drawString(countBuf, tft.width() / 2, 70);
-
-        // Info line 1: photo count + interval
-        tft.fillRect(0, 100, 320, 35, TFT_BLACK);
-        tft.setTextSize(1);
-        tft.setTextColor(TFT_WHITE);
-        char infoBuf[40];
-        snprintf(infoBuf, sizeof(infoBuf), "Photos: %d   Interval: %ds", captureCount, interval);
-        tft.drawString(infoBuf, tft.width() / 2, 110);
-
-        // Info line 2: elapsed time
-        snprintf(infoBuf, sizeof(infoBuf), "Elapsed: %02lu:%02lu",
-                 elapsedSec / 60, elapsedSec % 60);
-        tft.drawString(infoBuf, tft.width() / 2, 125);
-
-        // Footer
-        tft.fillRect(0, 218, 320, 22, TFT_BLACK);
-        tft.setTextColor(0x4208);
-        tft.drawString("Click: Pause  Long: Stop", tft.width() / 2, 228);
-
-        tft.setTextDatum(top_left);
+        drawTimelapseStatus("Next photo in", TFT_WHITE, remaining, captureCount, interval,
+                            elapsedSec, lastMsg, lastMsgColor);
         xSemaphoreGive(spiMutex);
       }
     }
@@ -1929,13 +2212,19 @@ static void runTimelapse() {
   Serial.printf("[TL] Timelapse ended. %d photos in %lus.\n",
                 captureCount, (millis() - startTime) / 1000);
 
-  // Reinit camera to IDLE preview mode and return
-  initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+  // Back to the main menu, like every other screen's "back" (Timelapse selected).
+  // The camera goes off as in all menus; it is re-initialised on exit to the viewfinder.
+  esp_camera_deinit();
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     xSemaphoreGive(spiMutex);
   }
-  appState = STATE_IDLE;
+  if (appState == STATE_TIMELAPSE || appState == STATE_MENU_MAIN) {
+    menuMainSelection = 3;
+    galleryNeedsRedraw = true;
+    appState = STATE_MENU_MAIN;
+    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+  }
 }
 
 // ================= SELF-TIMER COUNTDOWN =================
@@ -1961,14 +2250,8 @@ static void runSelfTimerCountdown() {
   // Draw static chrome: title
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString("SELF TIMER", tft.width() / 2, 30);
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Press shutter to cancel", tft.width() / 2, 225);
-    tft.setTextDatum(top_left);
+    uiDrawHeader("SELF TIMER", TFT_WHITE, false);
+    uiDrawInfoLine("Tap the screen or press the shutter to cancel", SCREEN_H - 16);
     xSemaphoreGive(spiMutex);
   }
 
@@ -1995,15 +2278,16 @@ static void runSelfTimerCountdown() {
 
     // Draw large digit
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-      tft.fillRect(0, 60, 320, 150, TFT_BLACK);
+      tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
       tft.setTextDatum(middle_center);
-      tft.setTextSize(8);
+      tft.setFont(&fonts::Font7);   // 7-segment digits, doubled (~100 px tall)
+      tft.setTextSize(2);
       // Last second: red countdown; otherwise white
       tft.setTextColor(remaining == 1 ? TFT_RED : TFT_WHITE);
       char buf[4];
       snprintf(buf, sizeof(buf), "%d", remaining);
-      tft.drawString(buf, tft.width() / 2, 130);
-      tft.setTextDatum(top_left);
+      tft.drawString(buf, SCREEN_W / 2, 172);
+      uiResetFont();
       xSemaphoreGive(spiMutex);
     }
 
@@ -2041,17 +2325,24 @@ static void runSelfTimerCountdown() {
 
   // Show camera emoji / flash
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillRect(0, 60, 320, 150, TFT_BLACK);
+    tft.fillRect(0, UI_HEADER_H, SCREEN_W, SCREEN_H - UI_HEADER_H - 34, TFT_BLACK);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(3);
+    tft.setFont(&fonts::FreeSansBold24pt7b);
     tft.setTextColor(TFT_WHITE);
-    tft.drawString("CLICK!", tft.width() / 2, 130);
-    tft.setTextDatum(top_left);
+    tft.drawString("CLICK!", SCREEN_W / 2, 172);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
 
   // Drain any encoder events that queued up during the countdown before firing.
   { InputEvent _ev; while (xQueueReceive(inputEventQueue, &_ev, 0) == pdTRUE) {} }
+
+  // Clear the countdown now: savePhotoHighRes() draws "HOLD ON" over the camera
+  // layout right away, and taskDisplay only redraws the button column.
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    tft.fillScreen(TFT_BLACK);
+    xSemaphoreGive(spiMutex);
+  }
 
   // Return to IDLE then fire photo event.
   // savePhotoHighRes() sets STATE_PHOTO itself; IDLE here lets taskCapture proceed.
@@ -2091,56 +2382,3 @@ void exitMenuToIdle() {
   appState = STATE_IDLE;
 }
 
-// ================= BOOT ANIMATION =================
-// Retro startup sequence: colour-stepping fade-in of the title text,
-// LED flash accent, and subtitle. Runs once during setup(), ~2 seconds.
-// Uses direct TFT calls (no spiMutex needed — tasks haven't started yet).
-static void runBootAnimation() {
-  tft.fillScreen(TFT_BLACK);
-  delay(200);
-
-  // Fade-in "RETRO CAM" — 6 steps from dark grey to white
-  static const uint16_t fadeSteps[] = {
-    tft.color565(30, 30, 30),
-    tft.color565(70, 70, 70),
-    tft.color565(120, 120, 120),
-    tft.color565(180, 180, 180),
-    tft.color565(230, 230, 230),
-    TFT_WHITE
-  };
-
-  tft.setTextDatum(middle_center);
-  for (int i = 0; i < 6; i++) {
-    tft.setTextSize(4);
-    tft.setTextColor(fadeSteps[i], TFT_BLACK);
-    tft.drawString("RETRO CAM", tft.width() / 2, 100);
-    delay(80);
-  }
-
-  // LED flash — brief camera-flash effect
-  digitalWrite(LED_FLASHLIGHT_PIN, HIGH);
-  delay(120);
-  digitalWrite(LED_FLASHLIGHT_PIN, LOW);
-
-  // Subtitle fade-in
-  delay(150);
-  tft.setTextSize(2);
-  tft.setTextColor(tft.color565(80, 80, 80), TFT_BLACK);
-  tft.drawString("github/barkinsarikartal", tft.width() / 2, 145);
-  delay(100);
-  tft.setTextColor(0x7BEF, TFT_BLACK);  // light grey
-  tft.drawString("github/barkinsarikartal", tft.width() / 2, 145);
-
-  // Firmware version tag
-  delay(100);
-  tft.setTextSize(2);
-  tft.setTextColor(tft.color565(60, 60, 60));
-  tft.drawString(FIRMWARE_VERSION, tft.width() / 2, 170);
-
-  // Hold for readability
-  delay(800);
-
-  // Clear for next screen
-  //tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(top_left);
-}

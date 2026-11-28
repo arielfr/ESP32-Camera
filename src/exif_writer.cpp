@@ -1,5 +1,6 @@
 #include "shared.h"
 #include <cstring>
+#include <ctime>
 
 // ================= EXIF WRITER =================
 // Builds a minimal EXIF APP1 segment (TIFF IFD0 only) at boot time.
@@ -14,17 +15,20 @@
 //   Next IFD pointer (0)
 //   String pool              <- values longer than 4 bytes
 //
-// No RTC on this board — DateTimeOriginal uses compile-time __DATE__ __TIME__.
+// No RTC on this board — DateTimeOriginal starts as the compile-time __DATE__ __TIME__
+// and is patched in place from the system clock (set via the portal) when it is valid.
 
 // Pre-built EXIF block cached in PSRAM. Populated once by buildExifBlock().
 static uint8_t *exifBlock = nullptr;
 static size_t   exifBlockLen = 0;
+// Absolute offset of the 20-byte DateTimeOriginal string inside exifBlock, so
+// getExifBlock() can overwrite it without rebuilding the block.
+static int      exifDateTimeOff = -1;
 
 // ── TIFF tag IDs ──
 #define TAG_MAKE              0x010F
 #define TAG_MODEL             0x0110
 #define TAG_SOFTWARE          0x0131
-#define TAG_ARTIST            0x013B
 #define TAG_EXIF_IFD_POINTER  0x8769
 #define TAG_DATETIME_ORIGINAL 0x9003
 
@@ -69,34 +73,24 @@ void buildExifBlock() {
   const char *strModel    = "XIAO ESP32-S3 Sense";
   char strSoftware[40];
   snprintf(strSoftware, sizeof(strSoftware), "Retro Cam firmware %s", FIRMWARE_VERSION);
-  const char *strArtist   = "github.com/barkinsarikartal";
   char strDateTime[20];
   formatExifDateTime(strDateTime);
 
   size_t lenMake = strlen(strMake) + 1;       // includes null terminator
   size_t lenModel = strlen(strModel) + 1;
   size_t lenSoftware = strlen(strSoftware) + 1;
-  size_t lenArtist = strlen(strArtist) + 1;
   size_t lenDateTime = 20;  // "YYYY:MM:DD HH:MM:SS\0" — always 20 bytes per EXIF spec
 
-  // ── Layout calculation ──
-  // TIFF header starts at offset 0 (relative to TIFF start).
-  // "II" + 0x002A + IFD0 offset (4+2+4 = 10 bytes... but standard is 8)
-  // TIFF header: "II" (2) + magic 0x002A (2) + offset to IFD0 (4) = 8 bytes
-  // IFD0 at offset 8.
-  // IFD0: count (2) + 5 × IFD0 entries (60) + ExifIFD pointer entry (12)
-  //       + next IFD offset (4) = 2 + 5*12 + 1*12 + 4 = 78 bytes
-  // IFD0 entries: Make, Model, Software, Artist, ExifIFD pointer = 5 entries
-  // Actually we need 5 IFD0 tags + 1 ExifIFD pointer = 6 entries total in IFD0
-  // Wait — DateTimeOriginal is an Exif IFD tag, not IFD0. So:
-  //   IFD0: Make, Model, Software, Artist, ExifIFD pointer = 5 entries
-  //   ExifIFD: DateTimeOriginal = 1 entry
-  //
-  // IFD0 size: 2 + 5*12 + 4 = 66 bytes
-  // ExifIFD follows IFD0, then string pool.
-  // ExifIFD size: 2 + 1*12 + 4 = 18 bytes
+  // ── Layout calculation (offsets relative to the TIFF header start) ──
+  //   0                TIFF header: "II" + 0x002A + IFD0 offset = 8 bytes
+  //   8                IFD0: count (2) + 4 entries (48) + next-IFD ptr (4) = 54 bytes
+  //                    entries: Make, Model, Software, ExifIFD pointer
+  //   62               ExifIFD: count (2) + 1 entry (12) + next-IFD ptr (4) = 18 bytes
+  //                    entry: DateTimeOriginal
+  //   80               string pool: Make, Model, Software, DateTime
+  // DateTimeOriginal lives in the Exif sub-IFD, not IFD0.
 
-  const int numIFD0 = 5;
+  const int numIFD0 = 4;
   const int numExifIFD = 1;
 
   int tiffStart = 0;  // reference point for all offsets
@@ -106,12 +100,11 @@ void buildExifBlock() {
   int exifIFDSize = 2 + numExifIFD * 12 + 4;
   int stringPoolOffset = exifIFDOffset + exifIFDSize;
 
-  // String pool layout: Make, Model, Software, Artist, DateTime
+  // String pool layout: Make, Model, Software, DateTime
   int offMake = stringPoolOffset;
   int offModel = offMake + lenMake;
   int offSoftware = offModel + lenModel;
-  int offArtist = offSoftware + lenSoftware;
-  int offDateTime = offArtist + lenArtist;
+  int offDateTime = offSoftware + lenSoftware;
   int totalTiffSize = offDateTime + lenDateTime;
 
   // APP1 segment: "Exif\0\0" (6) + TIFF data
@@ -163,11 +156,10 @@ void buildExifBlock() {
   };
 
   // IFD entries must be sorted by tag number (TIFF requirement)
-  // TAG_MAKE (0x010F), TAG_MODEL (0x0110), TAG_SOFTWARE (0x0131), TAG_ARTIST (0x013B), TAG_EXIF_IFD_POINTER (0x8769)
+  // TAG_MAKE (0x010F), TAG_MODEL (0x0110), TAG_SOFTWARE (0x0131), TAG_EXIF_IFD_POINTER (0x8769)
   writeIFDEntry(TAG_MAKE,             TIFF_ASCII, lenMake,     offMake);
   writeIFDEntry(TAG_MODEL,            TIFF_ASCII, lenModel,    offModel);
   writeIFDEntry(TAG_SOFTWARE,         TIFF_ASCII, lenSoftware, offSoftware);
-  writeIFDEntry(TAG_ARTIST,           TIFF_ASCII, lenArtist,   offArtist);
   writeIFDEntry(TAG_EXIF_IFD_POINTER, TIFF_LONG,  1,           exifIFDOffset);
 
   // Next IFD pointer (none)
@@ -183,16 +175,31 @@ void buildExifBlock() {
   memcpy(exifBlock + tiffBase + offMake,     strMake,     lenMake);
   memcpy(exifBlock + tiffBase + offModel,    strModel,    lenModel);
   memcpy(exifBlock + tiffBase + offSoftware, strSoftware, lenSoftware);
-  memcpy(exifBlock + tiffBase + offArtist,   strArtist,   lenArtist);
   memcpy(exifBlock + tiffBase + offDateTime, strDateTime, lenDateTime);
 
   exifBlockLen = totalExifLen;
+  exifDateTimeOff = tiffBase + offDateTime;
 
   Serial.printf("[EXIF] Block built: %u bytes (Make=%s, Software=%s, DateTime=%s)\n",
                 exifBlockLen, strMake, strSoftware, strDateTime);
 }
 
+// Unix time of 2024-01-01T00:00:00Z. Before the clock is set the ESP32 reports
+// ~1970, so anything below this means "not set" and the build date is kept.
+#define EXIF_MIN_VALID_EPOCH 1704067200L
+
 size_t getExifBlock(const uint8_t **out) {
+  // Patch the date right before each injection. Same fixed 20 bytes as the
+  // build-date string, so no offset or length changes and no heap allocation.
+  time_t now = time(nullptr);
+  if (exifBlock && exifDateTimeOff >= 0 && now > EXIF_MIN_VALID_EPOCH) {
+    struct tm t;
+    gmtime_r(&now, &t);  // TZ stays UTC: the portal stores local wall-clock as-is
+    char buf[20];
+    snprintf(buf, sizeof(buf), "%04d:%02d:%02d %02d:%02d:%02d",
+             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    memcpy(exifBlock + exifDateTimeOff, buf, 20);  // includes the NUL terminator
+  }
   *out = exifBlock;
   return exifBlockLen;
 }

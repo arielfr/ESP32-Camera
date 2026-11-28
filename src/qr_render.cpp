@@ -1,97 +1,131 @@
 #include "shared.h"
 #include <qrcode.h>
 
-// ================= QR CODE WIFI PAIRING SCREEN =================
-// Renders a split-screen layout on the TFT when entering WiFi mode:
-//   Left half  — text credentials (SSID, password, IP) for PC/laptop users
-//   Right half — QR code encoding a WIFI: URI for instant phone pairing
+// ================= WIFI PAIRING SCREEN (480x320) =================
+// Two QR codes side by side, used in order:
+//   1. "Join network": a WIFI: URI (WIFI:S:<ssid>;T:WPA;P:<password>;; or
+//      T:nopass for an open network). iOS and Android offer "Connect to WiFi".
+//   2. "Open portal": http://<ip>, scanned once connected, opens the file manager.
+// The network name, password and URL are also printed for PCs/laptops.
+// Credentials are read from NVS every time the screen is drawn (it is redrawn
+// after they change from the portal). Exit: the header back button, a long
+// press, or the encoder click.
 //
-// The QR encodes: WIFI:S:Retro_Cam;T:WPA;P:barkinsarikartal;;
-// iOS and Android recognise this format and offer a "Connect to WiFi" prompt.
-//
-// QR Version 3 = 29×29 modules. At 4 px/module = 116×116 px.
-// A 1-module quiet zone (white border) is added for reliable scanning.
+// Each QR uses the smallest version that fits its payload; the module size is
+// the largest that fits QR_MAX_PX. A 1-module white quiet zone is added.
+
+static const int QR_MAX_VERSION = 9;
+// Byte-mode capacity at ECC_LOW for versions 1..9 (conservative: the library may
+// pick a denser mode, never a sparser one).
+static const uint16_t QR_BYTE_CAP[] = {17, 32, 53, 78, 106, 134, 154, 192, 230};
+static const int QR_MAX_PX = 156;      // max side of each code incl. quiet zone
+static const int QR_TOP    = 96;       // top edge of the codes
+static const int COL_W     = SCREEN_W / 2;
+
+static size_t appendRaw(char *dst, size_t pos, size_t cap, const char *src) {
+  while (*src && pos + 1 < cap) dst[pos++] = *src++;
+  dst[pos] = '\0';
+  return pos;
+}
+
+// Append src escaping the WIFI: URI special characters: \ ; , : "
+static size_t appendEscaped(char *dst, size_t pos, size_t cap, const char *src) {
+  for (; *src; src++) {
+    bool special = (*src == '\\' || *src == ';' || *src == ',' || *src == ':' || *src == '"');
+    if (pos + (special ? 2 : 1) + 1 > cap) break;
+    if (special) dst[pos++] = '\\';
+    dst[pos++] = *src;
+  }
+  dst[pos] = '\0';
+  return pos;
+}
+
+// Encode `text` and draw it centred horizontally on cx with its top at y.
+// Caller holds spiMutex. Returns false if the payload does not fit.
+static bool drawQr(const char *text, int cx, int y) {
+  size_t n = strlen(text);
+  int version = 0;
+  for (int v = 1; v <= QR_MAX_VERSION; v++) {
+    if (n <= QR_BYTE_CAP[v - 1]) { version = v; break; }
+  }
+  if (version == 0) return false;
+
+  QRCode qr;
+  uint8_t buf[qrcode_getBufferSize(QR_MAX_VERSION)];  // stack, ~250 bytes
+  if (qrcode_initText(&qr, buf, version, ECC_LOW, text) != 0) return false;
+
+  const int quiet = 1;
+  const int px = max(2, QR_MAX_PX / ((int)qr.size + 2 * quiet));
+  const int full = ((int)qr.size + 2 * quiet) * px;
+  const int x0 = cx - full / 2;
+  tft.fillRect(x0, y, full, full, TFT_WHITE);
+  for (int my = 0; my < (int)qr.size; my++) {
+    for (int mx = 0; mx < (int)qr.size; mx++) {
+      if (qrcode_getModule(&qr, mx, my)) {
+        tft.fillRect(x0 + (mx + quiet) * px, y + (my + quiet) * px, px, px, TFT_BLACK);
+      }
+    }
+  }
+  return true;
+}
+
+// Centred single line, shortened with ".." if wider than maxW. Font must be set.
+static void drawFitted(const String &s, int cx, int cy, int maxW) {
+  String t = s;
+  if (tft.textWidth(t.c_str()) > maxW) {
+    while (t.length() > 1 && tft.textWidth((t + "..").c_str()) > maxW) t.remove(t.length() - 1);
+    t += "..";  // on screen only; the QR carries the full value
+  }
+  tft.drawString(t.c_str(), cx, cy);
+}
 
 void drawWiFiQRScreen(IPAddress ip) {
-  // Build the WiFi URI string
-  // Format: WIFI:S:<ssid>;T:WPA;P:<password>;;
-  static const char *wifiUri = "WIFI:S:" WIFI_SSID ";T:WPA;P:" WIFI_PASS ";;";
+  String ssid, pass;
+  loadWiFiCredentials(ssid, pass);
+  const bool isOpen = (pass.length() == 0);
 
-  // Generate QR code — stack-allocated, zero PSRAM impact
-  QRCode qrcode;
-  uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
-  qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, wifiUri);
-
-  // Layout constants (320×240 landscape)
-  const int qrModulePx = 4;                             // pixels per QR module
-  const int quietZone  = 1;                              // modules of white border
-  const int qrFullSize = (qrcode.size + 2 * quietZone) * qrModulePx;  // 124 px
-  const int qrX = 320 - qrFullSize - 8;                 // right-aligned with 8px margin
-  const int qrY = (240 - qrFullSize) / 2;               // vertically centred
+  // Payloads (static: keep them off the task stack)
+  static char wifiUri[300];
+  size_t n = appendRaw(wifiUri, 0, sizeof(wifiUri), "WIFI:S:");
+  n = appendEscaped(wifiUri, n, sizeof(wifiUri), ssid.c_str());
+  if (isOpen) {
+    appendRaw(wifiUri, n, sizeof(wifiUri), ";T:nopass;;");
+  } else {
+    n = appendRaw(wifiUri, n, sizeof(wifiUri), ";T:WPA;P:");
+    n = appendEscaped(wifiUri, n, sizeof(wifiUri), pass.c_str());
+    appendRaw(wifiUri, n, sizeof(wifiUri), ";;");
+  }
+  static char url[40];
+  snprintf(url, sizeof(url), "http://%s", ip.toString().c_str());
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    uiDrawHeader("WIFI TRANSFER", TFT_CYAN, true);
+    tft.drawFastVLine(COL_W, UI_HEADER_H + 8, SCREEN_H - UI_HEADER_H - 16, 0x2104);
 
-    // ── Left side: text credentials ──
-    tft.setTextDatum(top_left);
-
-    // Title
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("WiFi Active", 8, 10);
-
-    // SSID
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);  // dim grey
-    tft.drawString("SSID:", 8, 42);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_GREEN);
-    tft.drawString(WIFI_SSID, 8, 55);
-
-    // Password
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString("Password:", 8, 82);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString(WIFI_PASS, 8, 96);
-
-    // IP Address
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString("IP:", 8, 118);
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_YELLOW);
-    tft.drawString(ip.toString().c_str(), 8, 132);
-
-    // Scan hint
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString("Scan QR to", 8, 168);
-    tft.drawString("connect ->", 8, 180);
-
-    // Footer
+    const int c1 = COL_W / 2, c2 = COL_W + COL_W / 2;
+    tft.setFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);  // very dim grey
-    tft.drawString("Press to exit", tft.width() / 2, 225);
+    tft.setTextColor(TFT_YELLOW);
+    tft.drawString("1. Join network", c1, 76);
+    tft.drawString("2. Open portal", c2, 76);
 
-    // ── Right side: QR code ──
-    // Draw white background (quiet zone included)
-    tft.fillRect(qrX, qrY, qrFullSize, qrFullSize, TFT_WHITE);
+    if (!drawQr(wifiUri, c1, QR_TOP)) Serial.println("[ERR] WiFi QR payload too long, QR skipped");
+    if (!drawQr(url, c2, QR_TOP))     Serial.println("[ERR] URL QR payload too long, QR skipped");
 
-    // Draw QR modules
-    for (int y = 0; y < (int)qrcode.size; y++) {
-      for (int x = 0; x < (int)qrcode.size; x++) {
-        if (qrcode_getModule(&qrcode, x, y)) {
-          int px = qrX + (x + quietZone) * qrModulePx;
-          int py = qrY + (y + quietZone) * qrModulePx;
-          tft.fillRect(px, py, qrModulePx, qrModulePx, TFT_BLACK);
-        }
-      }
-    }
+    // Text below each code (for typing it by hand)
+    const int ty = QR_TOP + QR_MAX_PX + 20;
+    tft.setFont(&fonts::FreeSansBold12pt7b);
+    tft.setTextColor(TFT_GREEN);
+    drawFitted(ssid, c1, ty, COL_W - 16);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(url, c2, ty);
 
-    tft.setTextDatum(top_left);
+    tft.setFont(&fonts::FreeSans9pt7b);
+    tft.setTextColor(0x9CF3);
+    drawFitted(isOpen ? String("Open network, no password") : ("Password: " + pass), c1, ty + 26, COL_W - 16);
+    tft.drawString("File manager", c2, ty + 26);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
 }

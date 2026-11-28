@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
+#include "display_config.h"
 #include <Preferences.h>
 #include <WiFi.h>
 #include <AsyncTCP.h>
@@ -34,12 +35,7 @@
 // to board GND, freeing GPIO4 for 2× white LEDs with 100Ω resistors (~6 mA).
 #define LED_FLASHLIGHT_PIN 4
 
-#define TFT_CS            1
-#define TFT_DC            2
-#define TFT_RST           3
-#define TFT_SCK           7
-#define TFT_MISO          8
-#define TFT_MOSI          9
+// TFT pins: see display_config.h
 
 // ================= MIC PINS (XIAO ESP32-S3 Sense built-in PDM) =================
 #define I2S_MIC_CLK_PIN   42
@@ -75,32 +71,67 @@
 #define VIDEO_RESOLUTION  FRAMESIZE_HVGA
 #define IDLE_MODE         PIXFORMAT_RGB565
 #define IDLE_RESOLUTION   FRAMESIZE_QVGA
-#define REC_JPEG_QUALITY  12
+// JPEG quality: lower number = better quality, bigger files.
+// Photos: Settings > Photo Quality, one of PHOTO_QUALITY_LEVELS (default: Best).
+// Video: fixed. Measured at HVGA, a lower-quality setting barely helped the frame
+// rate; the recording preview was the real limit (see REC_PREVIEW_EVERY).
+#define PHOTO_JPEG_QUALITY_DEFAULT 4
+#define VIDEO_JPEG_QUALITY         12
+// Photo Quality choices, worst to best (the "+" button moves right).
+// Measured HD photo sizes: 12 ~30 KB, 8 ~37 KB, 4 ~59 KB; same save time.
+static constexpr int  PHOTO_QUALITY_LEVELS[] = { 12, 8, 4 };
+static constexpr int  PHOTO_QUALITY_COUNT    = 3;
+static constexpr const char *PHOTO_QUALITY_NAMES[] = { "Normal", "High", "Best" };
+// Index of the level closest to a stored value (older firmware allowed 4..63).
+inline int photoQualityLevel(int q) {
+  int best = 0;
+  for (int i = 1; i < PHOTO_QUALITY_COUNT; i++)
+    if (abs(PHOTO_QUALITY_LEVELS[i] - q) < abs(PHOTO_QUALITY_LEVELS[best] - q)) best = i;
+  return best;
+}
 #define IDLE_JPEG_QUALITY 0
+// While recording, draw the preview for 1 of every N frames (1 = every frame).
+// 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
+// 2 -> ~9 FPS at quality 12).
+#ifndef REC_PREVIEW_EVERY
+#define REC_PREVIEW_EVERY 3
+#endif
 
 // ================= FIRMWARE VERSION =================
 #define FIRMWARE_VERSION "v1.8"
 
 // ================= WIFI AP CONFIG =================
-#define WIFI_SSID "Retro_Cam"
-#define WIFI_PASS "barkinsarikartal"
+// Defaults only: the active credentials live in NVS (see wifi_server.cpp).
+// An empty default password means an open network.
+#define WIFI_DEFAULT_SSID "ESP32-Camera"
+#define WIFI_DEFAULT_PASS ""
 
 // ================= DEBUG FLAGS =================
 // Set to 1 to enable Serial.printf for every InputEvent sent.
 #define DEBUG_INPUT 0
 // Set to 1 to add 8s boot delay for Serial Monitor attachment.
 #define DEBUG_BOOT_DELAY 0
+// Set to 1 to log every touch (raw ADC + mapped UI coordinates) and gesture.
+// Can also be enabled without editing: PLATFORMIO_BUILD_FLAGS=-DDEBUG_TOUCH=1
+#ifndef DEBUG_TOUCH
+#define DEBUG_TOUCH 0
+#endif
+// Set to 1 to log, once per second, where the idle viewfinder frame time goes
+// (camera fb_get, copy to the display buffer, mutex wait, SPI push).
+// Without editing: PLATFORMIO_BUILD_FLAGS=-DDEBUG_PERF=1
+#ifndef DEBUG_PERF
+#define DEBUG_PERF 0
+#endif
 
 // ================= AUDIO SETTINGS =================
 #define AUDIO_SAMPLE_RATE       16000
 #define AUDIO_REC_BUF_SIZE       8192
 
 // ================= VIDEO / AUDIO TIMING =================
-// A single constant for declared FPS keeps the AVI header, the audio chunk
-// size, and the I2S DMA geometry all in sync with each other.
+// Recording is paced to TARGET_FPS (taskCapture). Audio chunks are variable-size
+// (all audio captured since the previous frame) and endAVI() derives the video
+// rate from the audio duration, so audio and video stay in sync (AGENTS rule 4).
 #define TARGET_FPS               10
-#define AUDIO_SAMPLES_PER_FRAME  (AUDIO_SAMPLE_RATE / TARGET_FPS)   // 1600 samples
-#define AUDIO_BYTES_PER_FRAME    (AUDIO_SAMPLES_PER_FRAME * 2)      // 3200 bytes
 
 // ================= AVI CAPACITY =================
 // Pre-sized for max ~15 min @ 10 FPS. Allocated once at boot to avoid PSRAM fragmentation.
@@ -124,12 +155,112 @@
 #define GRID_COLS           4
 #define GRID_ROWS           3
 #define GRID_ITEMS_PER_PAGE (GRID_COLS * GRID_ROWS)   // 12
-#define THUMB_W            70
-#define THUMB_H            52
+#define THUMB_W            106  // 16:9 like the HD photos (see gridCellRect)
+#define THUMB_H            60
+
+// ================= VIEWFINDER LAYOUT =================
+// Camera screens use the whole panel: the 320x240 preview on the left, vertically
+// centred, and a column of finger-sized touch buttons on the right.
+// Drawing (main.cpp) and touch hit-testing (touch_input.cpp) share these values.
+#define VF_IMG_X        0
+#define VF_IMG_Y        ((SCREEN_H - UI_H) / 2)      // 40 on the ILI9488
+#define VF_PANEL_X      UI_W                         // right-hand button column
+#define VF_PANEL_W      (SCREEN_W - UI_W)            // 160 on the ILI9488
+#define VF_PANEL_CX     (VF_PANEL_X + VF_PANEL_W / 2)
+#define VF_SHUTTER_CY   160                          // shutter button: circle
+#define VF_SHUTTER_R    52                           //   ~16 mm across
+#define VF_SHUTTER_HIT_Y0  96                        // shutter tap zone (whole column width)
+#define VF_SHUTTER_HIT_Y1  226
+#define VF_MENU_Y       240                          // MENU button: 140x68 (~10 mm tall)
+#define VF_MENU_H       68
+#define VF_MENU_HIT_Y0  232                          // MENU tap zone down to the bottom edge
+// Hit tests for the column buttons (also used by the video player: pause / stop)
+inline bool vfShutterHit(int x, int y) { return x >= VF_PANEL_X && y >= VF_SHUTTER_HIT_Y0 && y < VF_SHUTTER_HIT_Y1; }
+inline bool vfMenuHit(int x, int y)    { return x >= VF_PANEL_X && y >= VF_MENU_HIT_Y0; }
+
+// ================= 480x320 SCREEN LAYOUTS =================
+// Rectangles shared by drawing and touch hit-testing (ui_widgets.cpp, touch_input.cpp).
+// Touch targets are finger-sized: at least ~60 px (~10 mm) in the short side.
+struct UiRect {
+  int16_t x, y, w, h;
+  bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+#define UI_HEADER_H     56                                 // title bar with back button
+static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
+static constexpr UiRect UI_BACK_HIT = { 0, 0, 110, 60 };   // its (larger) tap zone
+
+// Main menu: 5 tiles (3 + 2) below the header
+static constexpr int MENU_TILE_W = 148, MENU_TILE_H = 120, MENU_TILE_GAP = 8;
+static constexpr int MENU_TILE_X0 = (SCREEN_W - 3 * MENU_TILE_W - 2 * MENU_TILE_GAP) / 2;
+static constexpr int MENU_TILE_Y0 = UI_HEADER_H + 6;
+inline UiRect menuTileRect(int i) {
+  // 3 tiles on the first row, 2 centred on the second
+  const int rowShift = (i / 3 == 1) ? (MENU_TILE_W + MENU_TILE_GAP) / 2 : 0;
+  return { (int16_t)(MENU_TILE_X0 + rowShift + (i % 3) * (MENU_TILE_W + MENU_TILE_GAP)),
+           (int16_t)(MENU_TILE_Y0 + (i / 3) * (MENU_TILE_H + MENU_TILE_GAP)),
+           MENU_TILE_W, MENU_TILE_H };
+}
+
+// Header action button (top-right, e.g. "Delete" in the gallery detail views)
+static constexpr UiRect UI_ACTION_BTN = { 372, 4, 102, 48 };
+static constexpr UiRect UI_ACTION_HIT = { 360, 0, 120, 60 };
+
+// Gallery type selector
+static constexpr UiRect GAL_TYPE_PHOTOS = { 16, 72, 216, 232 };
+static constexpr UiRect GAL_TYPE_VIDEOS = { 248, 72, 216, 232 };
+
+// Gallery grid: GRID_COLS x GRID_ROWS thumbnails + page buttons in the footer
+static constexpr int GRID_X0 = 16, GRID_Y0 = UI_HEADER_H + 6, GRID_GAP = 8;
+inline UiRect gridCellRect(int i) {
+  return { (int16_t)(GRID_X0 + (i % GRID_COLS) * (THUMB_W + GRID_GAP)),
+           (int16_t)(GRID_Y0 + (i / GRID_COLS) * (THUMB_H + GRID_GAP)),
+           THUMB_W, THUMB_H };
+}
+static constexpr UiRect GRID_PREV_BTN = { 16, 262, 150, 54 };
+static constexpr UiRect GRID_NEXT_BTN = { 314, 262, 150, 54 };
+
+// Photo / video detail view: media below the header; side zones = previous / next
+static constexpr UiRect MEDIA_PREV_HIT = { 0, UI_HEADER_H, 140, SCREEN_H - UI_HEADER_H };
+static constexpr UiRect MEDIA_NEXT_HIT = { 340, UI_HEADER_H, 140, SCREEN_H - UI_HEADER_H };
+static constexpr int    MEDIA_CY = 180;   // vertical centre of the media (play button, arrows)
+
+// Delete confirmation
+static constexpr UiRect DEL_CANCEL_BTN = { 24, 150, 204, 130 };
+static constexpr UiRect DEL_DELETE_BTN = { 252, 150, 204, 130 };
+
+// Settings: SET_VISIBLE rows with a scroll column on the right. While a row is
+// being edited it shows large - / + buttons and the header gets an OK button.
+static constexpr int SET_VISIBLE = 4, SET_ROW_H = 64, SET_Y0 = UI_HEADER_H + 4;
+inline UiRect settingsRowRect(int v) {           // v = visible slot 0..SET_VISIBLE-1
+  return { 4, (int16_t)(SET_Y0 + v * SET_ROW_H), 392, SET_ROW_H - 4 };
+}
+inline UiRect settingsMinusRect(int v) { UiRect r = settingsRowRect(v); return { 184, (int16_t)(r.y + 4), 60, (int16_t)(r.h - 8) }; }
+inline UiRect settingsPlusRect(int v)  { UiRect r = settingsRowRect(v); return { 328, (int16_t)(r.y + 4), 60, (int16_t)(r.h - 8) }; }
+static constexpr UiRect SET_UP_BTN   = { 404, 60, 72, 124 };
+static constexpr UiRect SET_DOWN_BTN = { 404, 192, 72, 124 };
+
+// Timelapse: Pause / Stop buttons at the bottom
+static constexpr UiRect TL_PAUSE_BTN = { 24, 248, 204, 64 };
+static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 
 // ================= MENU =================
-#define MENU_MAIN_ITEMS 6
-#define SETTINGS_COUNT  15
+#define MENU_MAIN_ITEMS 5                    // tiles
+#define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
+#define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
+#define SETTINGS_COUNT  17
+// Rows are shown in this order; values are setting ids (the indices used by the
+// settings code and the value table). New ids go at the end so existing ids keep
+// their meaning; the table places them where they belong on screen.
+#define SET_ID_PHOTO_Q   8
+#define SET_ID_TOUCH_CAL 16
+static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
+  0, 1, 2, 3, 4, 5, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 13, 14, 15, SET_ID_TOUCH_CAL
+};
+inline int settingId(int row) { return SETTINGS_ORDER[row]; }
+inline int settingRow(int id) {
+  for (int r = 0; r < SETTINGS_COUNT; r++) if (SETTINGS_ORDER[r] == id) return r;
+  return 0;
+}
 
 // ================= APP STATE & EVENTS =================
 enum AppState {
@@ -168,8 +299,13 @@ enum InputEventType {
   INPUT_ENC_CCW,     // encoder counter-clockwise
   INPUT_ENC_CLICK,   // encoder button short tap
   INPUT_ENC_LONG,    // encoder button long press (>500 ms)
+  INPUT_TOUCH_TAP,   // touch tap at (x, y) in UI coordinates
+  INPUT_TOUCH_SWIPE, // touch swipe, direction in x (TouchSwipeDir)
+  INPUT_TOUCH_CALIBRATE, // MENU button held 3 s in the viewfinder: run calibration
 };
-struct InputEvent { InputEventType type; };
+// x/y are only meaningful for touch events.
+struct InputEvent { InputEventType type; int16_t x; int16_t y; };
+enum TouchSwipeDir { SWIPE_LEFT, SWIPE_RIGHT, SWIPE_UP, SWIPE_DOWN };
 
 // ================= STRUCTS =================
 struct SDStatus {
@@ -187,7 +323,7 @@ struct CameraSettings {
   int special_effect;      // 0=None 1=Neg 2=Gray 3=Red 4=Green 5=Blue 6=Sepia
   int hmirror;             // 0/1      (default: 1)
   int vflip;               // 0/1      (default: 0)
-  int jpeg_quality;        // 4=Max..63=Low, inverse scale (default: 12)
+  int jpeg_quality;        // photos (HD + timelapse): one of PHOTO_QUALITY_LEVELS (default 4 = Best)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
   int flashlight_on;       // 0=off, 1=on (default: 0) — GPIO4 LED output
@@ -198,36 +334,7 @@ struct CameraSettings {
 typedef struct { int idx; size_t len; } RecFrame;
 
 // ================= TFT CLASS =================
-class LGFX : public lgfx::LGFX_Device {
-  lgfx::Panel_ST7789 _panel;
-  lgfx::Bus_SPI _bus;
-public:
-  LGFX() {
-    auto bcfg = _bus.config();
-    bcfg.spi_host = SPI2_HOST;
-    bcfg.spi_mode = 0;
-    bcfg.freq_write = 80000000;  // 80 MHz
-    bcfg.pin_sclk = TFT_SCK;
-    bcfg.pin_mosi = TFT_MOSI;
-    bcfg.pin_miso = TFT_MISO;
-    bcfg.pin_dc   = TFT_DC;
-    _bus.config(bcfg);
-    _panel.setBus(&_bus);
-
-    auto pcfg = _panel.config();
-    pcfg.pin_cs = TFT_CS;
-    pcfg.pin_rst = TFT_RST;
-    pcfg.panel_width  = 240;
-    pcfg.panel_height = 320;
-    pcfg.offset_x = 0;
-    pcfg.offset_y = 0;
-    pcfg.invert = true;
-    pcfg.rgb_order = false;
-    pcfg.readable = false;
-    _panel.config(pcfg);
-    setPanel(&_panel);
-  }
-};
+// Display-specific class and pins live in display_config.h (selected per PlatformIO env).
 
 // ================= EXTERN GLOBALS — main.cpp =================
 extern LGFX tft;
@@ -313,6 +420,46 @@ void endAVI(File &file, int fps, int width, int height);
 // ================= FUNCTION PROTOTYPES — wifi_server.cpp =================
 void startWiFiMode();
 void stopWiFiMode();
+void loadWiFiCredentials(String &ssid, String &pass);
+void resetWiFiCredentials();
+
+// Origin of the camera preview on the panel (for overlays drawn on top of it).
+inline int vfOriginX() { return VF_IMG_X; }
+inline int vfOriginY() { return VF_IMG_Y; }
+
+// First settings row shown (the selection is kept visible). Shared by drawing and touch.
+// settingsIndex is a row (display position); settingId(row) gives the setting.
+inline int settingsScrollTop() { return settingsIndex >= SET_VISIBLE ? settingsIndex - SET_VISIBLE + 1 : 0; }
+
+// ================= UI WIDGETS — ui_widgets.cpp (caller holds spiMutex) =================
+void uiResetFont();
+// backSelected: the encoder cursor is on the back button (drawn highlighted)
+void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected = false);
+void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
+void uiDrawHeaderAction(const char *label, uint16_t color);  // UI_ACTION_BTN
+void uiDrawPageButton(const UiRect &r, bool next, bool enabled);
+void uiDrawSideArrow(int cx, int cy, bool right);           // prev/next hint over media
+void uiDrawInfoLine(const char *text, int cy);              // small grey centred text
+void uiDrawArrowButton(const UiRect &r, bool up, bool enabled);
+void uiDrawSmallButton(const UiRect &r, const char *label, uint16_t bg, uint16_t fg);
+
+// ================= JPEG DECODE — jpeg_view.cpp =================
+// Fast JPEGDEC decode at the best native reduction + bilinear scale to exactly
+// dstW x dstH (big-endian RGB565, ready for tft.pushImage / sprite buffers).
+// No SPI access; thread-safe. dstStride = pixels per dst row (0 = dstW).
+void jpegViewInit();                               // once at boot (allocateBuffers)
+bool jpegDecodeScaled(const uint8_t *jpg, size_t len, uint16_t *dst, int dstW, int dstH, int dstStride = 0);
+// Boot-allocated SCREEN_W x SCREEN_H output buffer for the full-screen viewers
+// (taskDisplay only: photo / video views, slideshow, playback).
+uint16_t *jpegViewBuffer();
+
+// ================= TOUCH — touch_input.cpp =================
+// Touch is translated into the same InputEvents the encoder produces, so every
+// screen works with either. Touching the viewfinder acts as the shutter button.
+extern std::atomic<bool> touchShutterDown;  // finger held as a virtual shutter
+void initTouch();                           // loads calibration, starts taskTouch
+int  translateTouch(const InputEvent &ev, InputEvent *out, int maxOut);  // taskInput only
+void runTouchCalibration();                 // blocking, called from taskInput
 
 // ================= FUNCTION PROTOTYPES — gallery.cpp =================
 void scanGalleryFiles(bool videosOnly);
@@ -327,6 +474,16 @@ void drawDeleteConfirm();
 void playVideoOnTFT();
 void drawGridCursor(int col, int row, uint16_t color);
 void clearGridCursor(int col, int row);
+void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
+
+// Gallery thumbnails (gallery.cpp), saved on the SD card in /.thumbs.
+void thumbInit();                                  // once at boot (allocateBuffers)
+void thumbRemoveFile(const char *path);            // after deleting a file (takes spiMutex)
+// Saved thumbnail of `path` (THUMB_W x THUMB_H RGB565) if present and current. Takes spiMutex.
+bool thumbReadFile(const char *path, uint16_t *out);
+// Build and save the thumbnail of a just-saved photo (or of a video, from its
+// frame 12). srcSize = saved file size. Takes spiMutex: call without holding it.
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize, bool isVideo = false);
 void runSlideshow();
 
 // ================= FUNCTION PROTOTYPES — settings.cpp =================

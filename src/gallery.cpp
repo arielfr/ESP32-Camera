@@ -50,31 +50,19 @@ void scanGalleryFiles(bool videosOnly) {
   galleryFileCount = count;
 
   // Sort descending by embedded number (newest/highest first).
-  // Filenames follow patterns like /hd_pic_42.jpg, /vid_7.avi.
-  // Extract trailing number for numeric comparison so pic_10 > pic_9.
+  // Filenames follow patterns like /hd_pic_42.jpg, /vid_7.avi; the trailing
+  // number is compared numerically so pic_10 > pic_9. qsort (O(n log n)): the
+  // old insertion sort hit its worst case, because FAT lists files oldest first.
   if (galleryFileCount > 1) {
-    // Simple insertion sort — gallery sizes are small (hundreds of files)
-    for (int i = 1; i < galleryFileCount; i++) {
-      char *key = galleryFiles[i];
-      // Extract number from key
-      const char *p = key + strlen(key) - 1;
-      while (p > key && *p != '_') p--;
-      int keyNum = (p > key) ? atoi(p + 1) : 0;
-
-      int j = i - 1;
-      while (j >= 0) {
-        const char *q = galleryFiles[j] + strlen(galleryFiles[j]) - 1;
-        while (q > galleryFiles[j] && *q != '_') q--;
-        int jNum = (q > galleryFiles[j]) ? atoi(q + 1) : 0;
-        if (jNum < keyNum) {
-          galleryFiles[j + 1] = galleryFiles[j];
-          j--;
-        } else {
-          break;
-        }
-      }
-      galleryFiles[j + 1] = key;
-    }
+    qsort(galleryFiles, galleryFileCount, sizeof(char*), [](const void *a, const void *b) {
+      auto num = [](const char *s) {
+        const char *p = s + strlen(s) - 1;
+        while (p > s && *p != '_') p--;
+        return (p > s) ? atoi(p + 1) : 0;
+      };
+      int na = num(*(const char* const*)a), nb = num(*(const char* const*)b);
+      return (na < nb) - (na > nb);   // descending
+    });
   }
 
   galleryIndex = 0;
@@ -97,77 +85,197 @@ void freeGalleryFiles() {
 // Grid page index (0-indexed). Reset on gallery entry.
 int gridPage = 0;
 
-// Helper: render one thumbnail cell at grid position (col, row).
-// Reads file from SD, decodes JPEG to TFT with clipping.
-// For videos, extracts frame 12 from AVI. Draws placeholder on failure.
-// Caller must NOT hold spiMutex — this function acquires it internally.
-static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
-  // Cell geometry: 4px outer padding, 4px gap between cells
-  // Total grid width = 4 + 4*70 + 3*4 + 4 = 300, centered in 320 -> x_offset=10
-  // Total grid height = 22 + 4 + 3*52 + 2*4 + 4 = 194 (header 22px)
-  int x = 10 + col * (THUMB_W + 4);
-  int y = 22 + row * (THUMB_H + 4);
+// ================= GALLERY THUMBNAILS =================
+// Decoding a 1280x720 photo even at 1/8 takes ~270-350 ms (tjpgd still parses
+// the whole stream), so each grid thumbnail (THUMB_W x THUMB_H RGB565, ~12.7 KB)
+// is decoded once and saved to /.thumbs/<name>.t; after that it is read back in
+// ~25 ms (a page of 12 in ~0.45 s). Photos get theirs right when they are taken
+// (thumbSaveFromJpeg, while the "PIC SAVED" banner is up) and videos when the
+// recording stops (from a copy of frame 12); otherwise on first view.
+// The header stores the source file size: a mismatch (file replaced, or a name
+// reused after deleting from a PC) means the thumbnail is stale and it is
+// rebuilt. Deleting a file on the device or via the portal removes its
+// thumbnail (thumbRemoveFile).
+// One PSRAM buffer, allocated at boot (AGENTS rule 5), is shared by the gallery
+// (taskDisplay) and photo capture (taskCapture); thumbBufMutex guards it and is
+// always taken before spiMutex.
+#define THUMB_DIR "/.thumbs"
+struct ThumbFileHdr { char magic[4]; uint32_t srcSize; uint16_t w, h; };
+static const size_t THUMB_BYTES = (size_t)THUMB_W * THUMB_H * sizeof(uint16_t);
+static uint16_t *thumbBuf = nullptr;
+static SemaphoreHandle_t thumbBufMutex = nullptr;
+static LGFX_Sprite thumbSprite;                    // decodes into / pushes thumbBuf
 
-  uint8_t *buf = dispBuf[0];
-  size_t jpgLen = 0;
+void thumbInit() {
+  thumbBuf = (uint16_t*)ps_malloc(THUMB_BYTES);
+  thumbBufMutex = xSemaphoreCreateMutex();
+  if (!thumbBuf) Serial.println("[ERR] Thumbnail buffer alloc failed.");
+}
 
-  if (fileIdx < galleryFileCount && buf) {
-    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-      if (isVideo) {
-        File f = SD.open(galleryFiles[fileIdx], FILE_READ);
-        if (f) {
-          jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
-          f.close();
-        }
-      } else {
-        File f = SD.open(galleryFiles[fileIdx], FILE_READ);
-        if (f) {
-          size_t sz = f.size();
-          if (sz <= DISP_BUF_SIZE) jpgLen = f.read(buf, sz);
-          f.close();
-        }
-      }
-      xSemaphoreGive(spiMutex);
-    }
-  }
+static void thumbFilePath(const char *path, char *out, size_t n) {
+  snprintf(out, n, THUMB_DIR "%s.t", path);   // path starts with '/'
+}
 
+void thumbRemoveFile(const char *path) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    if (jpgLen > 0) {
-      // Scale: photos are 1280x720 (1/16 = 80x45), videos are 480x320 (1/8 = 60x40)
-      // Use drawJpg with clip rect to fill the THUMB_W x THUMB_H cell
-      if (isVideo) {
-        tft.drawJpg(buf, jpgLen, x, y, THUMB_W, THUMB_H, 0, 0, 0.15f);
-      } else {
-        tft.drawJpg(buf, jpgLen, x, y, THUMB_W, THUMB_H, 0, 0, 0.055f);
-      }
-    } else {
-      // Placeholder: dark grey cell with icon
-      tft.fillRect(x, y, THUMB_W, THUMB_H, tft.color565(30, 30, 30));
-      tft.setTextDatum(middle_center);
-      tft.setTextSize(1);
-      tft.setTextColor(0x4208);
-      tft.drawString(isVideo ? "VID" : "IMG", x + THUMB_W / 2, y + THUMB_H / 2);
-      tft.setTextDatum(top_left);
-    }
+    if (SD.exists(tp)) SD.remove(tp);
+    xSemaphoreGive(spiMutex);
+  }
+}
 
-    // Video play icon overlay (small triangle)
-    if (isVideo && jpgLen > 0) {
-      int cx = x + THUMB_W / 2;
-      int cy = y + THUMB_H / 2;
-      tft.fillCircle(cx, cy, 10, tft.color565(0, 0, 0));
-      tft.fillTriangle(cx - 4, cy - 6, cx - 4, cy + 6, cx + 7, cy, TFT_CYAN);
+// Decode a photo (1280x720) or video frame (480x320) JPEG into thumbBuf.
+// No SPI involved. Caller holds thumbBufMutex.
+static bool thumbDecode(const uint8_t *jpg, size_t len, bool isVideo) {
+  thumbSprite.setBuffer(thumbBuf, THUMB_W, THUMB_H, 16);
+  thumbSprite.fillScreen(thumbSprite.color565(30, 30, 30));
+  if (!isVideo) {
+    // 1280x720 photo scaled to the cell (106x60)
+    return jpegDecodeScaled(jpg, len, thumbBuf, THUMB_W, THUMB_H);
+  }
+  // 480x320 frame scaled to the cell height (90x60), centred, with a play icon
+  const int w = THUMB_H * 480 / 320;
+  bool ok = jpegDecodeScaled(jpg, len, thumbBuf + (THUMB_W - w) / 2, w, THUMB_H, THUMB_W);
+  int cx = THUMB_W / 2, cy = THUMB_H / 2;
+  thumbSprite.fillCircle(cx, cy, 12, TFT_BLACK);
+  thumbSprite.fillTriangle(cx - 5, cy - 7, cx - 5, cy + 7, cx + 8, cy, TFT_CYAN);
+  return ok;
+}
+
+// Save thumbBuf as the thumbnail of `path`. Caller holds thumbBufMutex, not spiMutex.
+static void thumbWriteFile(const char *path, uint32_t srcSize) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    static bool dirReady = false;
+    if (!dirReady) dirReady = SD.exists(THUMB_DIR) || SD.mkdir(THUMB_DIR);
+    File tf = SD.open(tp, FILE_WRITE);
+    if (tf) {
+      ThumbFileHdr th = { {'T', 'H', 'B', '1'}, srcSize, THUMB_W, THUMB_H };
+      tf.write((const uint8_t*)&th, sizeof(th));
+      tf.write((const uint8_t*)thumbBuf, THUMB_BYTES);
+      tf.close();
     }
     xSemaphoreGive(spiMutex);
   }
 }
 
-// Helper: draw selection border around cursor cell.
-void drawGridCursor(int col, int row, uint16_t color) {
-  int x = 10 + col * (THUMB_W + 4);
-  int y = 22 + row * (THUMB_H + 4);
+// Read the saved thumbnail of `path` into `out` (THUMB_W x THUMB_H RGB565, sprite
+// byte order) if it exists and still matches the file. Takes spiMutex.
+bool thumbReadFile(const char *path, uint16_t *out) {
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  bool ok = false;
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.drawRect(x - 1, y - 1, THUMB_W + 2, THUMB_H + 2, color);
-    tft.drawRect(x - 2, y - 2, THUMB_W + 4, THUMB_H + 4, color);
+    File f = SD.open(path, FILE_READ);
+    if (f) {
+      uint32_t srcSize = f.size();
+      f.close();
+      File tf = SD.open(tp, FILE_READ);
+      if (tf) {
+        ThumbFileHdr th;
+        ok = tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
+             th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
+             tf.read((uint8_t*)out, THUMB_BYTES) == THUMB_BYTES;
+        tf.close();
+      }
+    }
+    xSemaphoreGive(spiMutex);
+  }
+  return ok;
+}
+
+// Called right after a photo is saved (taskCapture): build its thumbnail now so
+// the gallery never has to decode it. srcSize = size of the saved file.
+void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_t srcSize, bool isVideo) {
+  if (!thumbBuf || !jpg || len == 0) return;
+  xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
+  uint32_t t = millis();
+  if (thumbDecode(jpg, len, isVideo)) thumbWriteFile(path, srcSize);
+  if (DEBUG_PERF) Serial.printf("[PERF] thumbnail for %s built in %lu ms\n", path, (unsigned long)(millis() - t));
+  xSemaphoreGive(thumbBufMutex);
+}
+
+// Helper: render one thumbnail cell (grid index 0..GRID_ITEMS_PER_PAGE-1).
+// Reads the saved thumbnail if it matches the file; otherwise reads the JPEG
+// (photo, or frame 12 of an AVI), decodes and saves it. Placeholder on failure.
+// Caller must NOT hold spiMutex — this function acquires it internally.
+static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
+  UiRect c = gridCellRect(row * GRID_COLS + col);
+  if (fileIdx >= galleryFileCount || !thumbBuf) return;
+  const char *path = galleryFiles[fileIdx];
+
+  xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
+  uint8_t *buf = dispBuf[0];
+  size_t jpgLen = 0;
+  uint32_t srcSize = 0;
+  bool have = false, fromFile = false;
+  char tp[48];
+  thumbFilePath(path, tp, sizeof(tp));
+  uint32_t tOpen = 0, tRead = 0, tDec = 0, t = micros();   // DEBUG_PERF timings
+  if (buf && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    File f = SD.open(path, FILE_READ);
+    tOpen = micros() - t; t = micros();
+    if (f) {
+      srcSize = f.size();
+      // 1) Saved thumbnail that still matches the file?
+      File tf = SD.open(tp, FILE_READ);
+      if (tf) {
+        ThumbFileHdr th;
+        fromFile = tf.read((uint8_t*)&th, sizeof(th)) == sizeof(th) && memcmp(th.magic, "THB1", 4) == 0 &&
+                   th.srcSize == srcSize && th.w == THUMB_W && th.h == THUMB_H &&
+                   tf.read((uint8_t*)thumbBuf, THUMB_BYTES) == THUMB_BYTES;
+        tf.close();
+      }
+      // 2) Otherwise read the JPEG (photo, or frame 12 of the video)
+      if (!fromFile) {
+        if (isVideo) {
+          jpgLen = extractAVIFrame(f, buf, DISP_BUF_SIZE, 12);
+        } else if (srcSize <= DISP_BUF_SIZE) {
+          jpgLen = f.read(buf, srcSize);
+        }
+      }
+      f.close();
+    }
+    tRead = micros() - t;
+    xSemaphoreGive(spiMutex);
+  }
+  t = micros();
+  have = fromFile;
+  if (!have && jpgLen > 0 && thumbDecode(buf, jpgLen, isVideo)) {
+    have = true;
+    thumbWriteFile(path, srcSize);   // next time it is read back instead
+  }
+  tDec = micros() - t;
+  if (DEBUG_PERF) {
+    Serial.printf("[PERF] thumb %s: open %.1f ms, %s %.1f ms, decode+save %.1f ms\n",
+                  path, tOpen / 1000.0f, fromFile ? "thumb file" : "read", tRead / 1000.0f, tDec / 1000.0f);
+  }
+
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    if (have) {
+      thumbSprite.setBuffer(thumbBuf, THUMB_W, THUMB_H, 16);
+      thumbSprite.pushSprite(&tft, c.x, c.y);
+    } else {
+      // Placeholder: dark grey cell with a label
+      tft.fillRect(c.x, c.y, c.w, c.h, tft.color565(30, 30, 30));
+      tft.setTextDatum(middle_center);
+      tft.setTextSize(1);
+      tft.setTextColor(0x4208);
+      tft.drawString(isVideo ? "VID" : "IMG", c.x + c.w / 2, c.y + c.h / 2);
+      tft.setTextDatum(top_left);
+    }
+    xSemaphoreGive(spiMutex);
+  }
+  xSemaphoreGive(thumbBufMutex);
+}
+
+// Helper: draw selection border (encoder cursor) around a grid cell.
+void drawGridCursor(int col, int row, uint16_t color) {
+  UiRect c = gridCellRect(row * GRID_COLS + col);
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    for (int k = 1; k <= 3; k++) tft.drawRect(c.x - k, c.y - k, c.w + 2 * k, c.h + 2 * k, color);
     xSemaphoreGive(spiMutex);
   }
 }
@@ -177,8 +285,9 @@ void clearGridCursor(int col, int row) {
   drawGridCursor(col, row, TFT_BLACK);
 }
 
-// Render the full photo grid page. Shows "Loading..." then decodes all thumbnails.
-void drawPhotoGrid() {
+// Photo or video grid page: header (back + title), 4x3 thumbnails, page buttons.
+// Tap zones are in translateTouch (same rects from shared.h).
+static void drawGrid(bool isVideo) {
   if (galleryFileCount == 0) return;
 
   int totalPages = (galleryFileCount + GRID_ITEMS_PER_PAGE - 1) / GRID_ITEMS_PER_PAGE;
@@ -186,47 +295,32 @@ void drawPhotoGrid() {
   if (gridPage < 0) gridPage = 0;
   int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
 
-  // Loading screen
+  // Chrome first, so the screen responds at once; thumbnails fill in after
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    uiDrawHeader(isVideo ? "VIDEOS" : "PHOTOS", TFT_CYAN, true);
+    uiDrawPageButton(GRID_PREV_BTN, false, gridPage > 0);
+    uiDrawPageButton(GRID_NEXT_BTN, true, gridPage < totalPages - 1);
+    char pg[16];
+    snprintf(pg, sizeof(pg), "%d / %d", gridPage + 1, totalPages);
+    tft.setFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_YELLOW);
-    tft.drawString("Loading thumbnails...", tft.width() / 2, 120);
-    tft.setTextDatum(top_left);
+    tft.setTextColor(TFT_WHITE);
+    tft.drawString(pg, SCREEN_W / 2, GRID_PREV_BTN.y + GRID_PREV_BTN.h / 2);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
 
-  // Clear screen for grid
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillScreen(TFT_BLACK);
-    xSemaphoreGive(spiMutex);
-  }
-
-  // Render each thumbnail cell
+  const uint32_t t0 = millis();
+  int cells = 0;
   for (int i = 0; i < GRID_ITEMS_PER_PAGE; i++) {
     int fileIdx = pageStart + i;
     if (fileIdx >= galleryFileCount) break;
-    int col = i % GRID_COLS;
-    int row = i / GRID_COLS;
-    renderThumbCell(col, row, fileIdx, false);
+    renderThumbCell(i % GRID_COLS, i / GRID_COLS, fileIdx, isVideo);
+    cells++;
   }
-
-  // Header: page indicator
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_CYAN);
-    char hdr[32];
-    snprintf(hdr, sizeof(hdr), "Photos  %d/%d", gridPage + 1, totalPages);
-    tft.drawString(hdr, tft.width() / 2, 10);
-
-    // Footer
-    tft.setTextColor(0x4208);
-    tft.drawString("Turn:Move  Click:View  Long:Back", tft.width() / 2, 232);
-    tft.setTextDatum(top_left);
-    xSemaphoreGive(spiMutex);
-  }
+  Serial.printf("[GAL] Grid page %d: %d thumbnails in %lu ms\n",
+                gridPage + 1, cells, (unsigned long)(millis() - t0));
 
   // Draw cursor on current selection
   int localIdx = galleryIndex - pageStart;
@@ -235,111 +329,63 @@ void drawPhotoGrid() {
   }
 }
 
-// Render the full video grid page.
-void drawVideoGrid() {
-  if (galleryFileCount == 0) return;
+void drawPhotoGrid() { drawGrid(false); }
+void drawVideoGrid() { drawGrid(true); }
 
-  int totalPages = (galleryFileCount + GRID_ITEMS_PER_PAGE - 1) / GRID_ITEMS_PER_PAGE;
-  if (gridPage >= totalPages) gridPage = totalPages - 1;
-  if (gridPage < 0) gridPage = 0;
-  int pageStart = gridPage * GRID_ITEMS_PER_PAGE;
-
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_YELLOW);
-    tft.drawString("Loading thumbnails...", tft.width() / 2, 120);
-    tft.setTextDatum(top_left);
-    xSemaphoreGive(spiMutex);
-  }
-
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.fillScreen(TFT_BLACK);
-    xSemaphoreGive(spiMutex);
-  }
-
-  for (int i = 0; i < GRID_ITEMS_PER_PAGE; i++) {
-    int fileIdx = pageStart + i;
-    if (fileIdx >= galleryFileCount) break;
-    int col = i % GRID_COLS;
-    int row = i / GRID_COLS;
-    renderThumbCell(col, row, fileIdx, true);
-  }
-
-  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    tft.setTextDatum(middle_center);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_CYAN);
-    char hdr[32];
-    snprintf(hdr, sizeof(hdr), "Videos  %d/%d", gridPage + 1, totalPages);
-    tft.drawString(hdr, tft.width() / 2, 10);
-
-    tft.setTextColor(0x4208);
-    tft.drawString("Turn:Move  Click:View  Long:Back", tft.width() / 2, 232);
-    tft.setTextDatum(top_left);
-    xSemaphoreGive(spiMutex);
-  }
-
-  int localIdx = galleryIndex - pageStart;
-  if (localIdx >= 0 && localIdx < GRID_ITEMS_PER_PAGE) {
-    drawGridCursor(localIdx % GRID_COLS, localIdx / GRID_COLS, TFT_CYAN);
-  }
-}
-
-// Draw the gallery type selection menu (Photos / Videos).
+// Gallery type selection (Photos / Videos): two large tiles.
 void drawGalleryTypeMenu() {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-
-    // Title
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_CYAN);
-    tft.drawString("GALLERY", tft.width() / 2, 30);
-
-    // Photos option
-    tft.setTextSize(2);
-    if (galleryTypeSelection == 0) {
-      tft.fillRoundRect(60, 75, 200, 40, 8, TFT_CYAN);
-      tft.setTextColor(TFT_BLACK);
-    } else {
-      tft.drawRoundRect(60, 75, 200, 40, 8, 0x4208);
-      tft.setTextColor(0x7BEF);
-    }
-    tft.drawString("Photos", tft.width() / 2, 95);
-
-    // Videos option
-    tft.setTextSize(2);
-    if (galleryTypeSelection == 1) {
-      tft.fillRoundRect(60, 135, 200, 40, 8, TFT_CYAN);
-      tft.setTextColor(TFT_BLACK);
-    } else {
-      tft.drawRoundRect(60, 135, 200, 40, 8, 0x4208);
-      tft.setTextColor(0x7BEF);
-    }
-    tft.drawString("Videos", tft.width() / 2, 155);
-
-    // Footer hint
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Click: Select  Long: Back", tft.width() / 2, 225);
-
-    tft.setTextDatum(top_left);
+    uiDrawHeader("GALLERY", TFT_CYAN, true);
+    uiDrawTile(GAL_TYPE_PHOTOS, "Photos", "", TFT_CYAN, galleryTypeSelection == 0);
+    uiDrawTile(GAL_TYPE_VIDEOS, "Videos", "", TFT_MAGENTA, galleryTypeSelection == 1);
     xSemaphoreGive(spiMutex);
   }
 }
 
-// Display a single photo detail view.
-// Reads JPEG file into dispBuf[0] (safe because taskCapture skips copy during gallery),
-// then decodes with LovyanGFX drawJpg at 0.25f scale (HD 1280x720 -> 320x180).
+// Status line under a tile pair or over the gallery (e.g. "Scanning SD card...").
+void drawGalleryStatus(const char *msg, uint16_t color) {
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    tft.fillRect(0, SCREEN_H - 14, SCREEN_W, 14, TFT_BLACK);
+    tft.setFont(&fonts::FreeSans9pt7b);
+    tft.setTextDatum(bottom_center);
+    tft.setTextColor(color);
+    tft.drawString(msg, SCREEN_W / 2, SCREEN_H);
+    uiResetFont();
+    xSemaphoreGive(spiMutex);
+  }
+}
+
+// Human-readable file size
+static void formatSize(char *out, size_t n, size_t bytes) {
+  if (bytes < 1024 * 1024) snprintf(out, n, "%.1f KB", bytes / 1024.0f);
+  else                     snprintf(out, n, "%.1f MB", bytes / 1048576.0f);
+}
+
+// Header + side arrows + info line shared by the photo and video detail views.
+// Caller holds spiMutex.
+static void drawMediaChrome(const char *filePath, size_t bytes) {
+  char title[24];
+  snprintf(title, sizeof(title), "%d / %d", galleryIndex + 1, galleryFileCount);
+  uiDrawHeader(title, TFT_WHITE, true);
+  uiDrawHeaderAction("Delete", TFT_RED);
+  if (galleryIndex > 0)                    uiDrawSideArrow(28, MEDIA_CY, false);
+  if (galleryIndex < galleryFileCount - 1) uiDrawSideArrow(SCREEN_W - 28, MEDIA_CY, true);
+
+  const char *name = (filePath[0] == '/') ? filePath + 1 : filePath;
+  char info[48], sz[16];
+  formatSize(sz, sizeof(sz), bytes);
+  snprintf(info, sizeof(info), "%s   %s", name, sz);
+  uiDrawInfoLine(info, SCREEN_H - 9);
+}
+
+// Single photo: 1280x720 JPEG scaled to 435x245 below the header.
+// Reads the file into dispBuf[0] (free: the camera copy is paused in gallery states).
 void drawGalleryPhotoView() {
   if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
   if (!globalSDState.isMounted) return;
 
   const char *filePath = galleryFiles[galleryIndex];
-
-  // Camera copy is paused in gallery states, so dispBuf[0] is free for JPEG I/O.
   uint8_t *jpgBuf = dispBuf[0];
   size_t jpgLen = 0;
   size_t fileBytes = 0;
@@ -348,58 +394,35 @@ void drawGalleryPhotoView() {
     File f = SD.open(filePath, FILE_READ);
     if (f) {
       fileBytes = f.size();
-      if (fileBytes <= DISP_BUF_SIZE && jpgBuf) {
-        jpgLen = f.read(jpgBuf, fileBytes);
-      }
+      if (fileBytes <= DISP_BUF_SIZE && jpgBuf) jpgLen = f.read(jpgBuf, fileBytes);
       f.close();
     }
     xSemaphoreGive(spiMutex);
   }
 
+  // Decode + scale outside the SPI mutex, then push in one go
+  const int w = 435, h = 245;               // 1280x720 at 0.34, below the header
+  const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
+  uint16_t *view = jpegViewBuffer();
+  uint32_t tD = micros();
+  bool decoded = jpgLen > 0 && view && jpegDecodeScaled(jpgBuf, jpgLen, view, w, h);
+  uint32_t tDec = micros() - tD;
+
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
-
-    // Header: index / total
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    char header[32];
-    snprintf(header, sizeof(header), "%d / %d", galleryIndex + 1, galleryFileCount);
-    tft.drawString(header, tft.width() / 2, 8);
-
-    // Filename (strip leading /)
-    tft.setTextColor(TFT_CYAN);
-    const char *dispName = filePath;
-    if (dispName[0] == '/') dispName++;
-    tft.drawString(dispName, tft.width() / 2, 20);
-
-    if (jpgLen > 0) {
-      // HD (1280x720) at 0.25f = 320x180, drawn at y=30
-      tft.drawJpg(jpgBuf, jpgLen, 0, 30, 320, 180, 0, 0, 0.25f);
+    if (decoded) {
+      tD = micros();
+      tft.pushImage(x, y, w, h, view);
+      if (DEBUG_PERF) Serial.printf("[PERF] photo view %s: %u B, decode %.1f ms, push %.1f ms\n",
+                                    filePath, (unsigned)jpgLen, tDec / 1000.0f, (micros() - tD) / 1000.0f);
     } else {
-      tft.setTextSize(2);
+      tft.setFont(&fonts::FreeSansBold12pt7b);
+      tft.setTextDatum(middle_center);
       tft.setTextColor(TFT_RED);
-      tft.drawString("Cannot display", tft.width() / 2, 120);
+      tft.drawString("Cannot display", SCREEN_W / 2, MEDIA_CY);
+      uiResetFont();
     }
-
-    // File size
-    if (fileBytes > 0) {
-      char sizeStr[16];
-      if (fileBytes < 1024 * 1024) {
-        snprintf(sizeStr, sizeof(sizeStr), "%.1f KB", fileBytes / 1024.0f);
-      } else {
-        snprintf(sizeStr, sizeof(sizeStr), "%.1f MB", fileBytes / 1048576.0f);
-      }
-      tft.setTextSize(1);
-      tft.setTextColor(0x7BEF);
-      tft.drawString(sizeStr, tft.width() / 2, 215);
-    }
-
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Click:Delete  Long:Back", tft.width() / 2, 225);
-
-    tft.setTextDatum(top_left);
+    drawMediaChrome(filePath, fileBytes);
     xSemaphoreGive(spiMutex);
   }
 }
@@ -407,9 +430,68 @@ void drawGalleryPhotoView() {
 // Extract the Nth JPEG frame from an AVI file's MOVI list.
 // Returns the JPEG data size written to buf, or 0 on failure.
 // Caller must hold spiMutex (SD file access) and ensure buf is large enough.
+// Fast path: find the frame through the idx1 index at the end of the file (one
+// small read) instead of walking every chunk header from the start (~25 reads
+// and seeks for frame 12, ~180 ms). Layout written by avi_writer.cpp: the movi
+// LIST header is at 312 ("LIST", size, "movi"), idx1 offsets are relative to the
+// "movi" fourcc at 320, and after the movi list come INFO and idx1.
+// Returns 0 if the index is missing or does not check out (e.g. an unfinished
+// recording, whose header is still zero): the caller then walks the chunks.
+static size_t extractAVIFrameIdx1(File &f, uint8_t *buf, size_t bufSize, int targetFrame) {
+  const uint32_t MOVI_LIST = 312, MOVI_FOURCC = 320;
+  uint8_t h[12];
+  f.seek(MOVI_LIST);
+  if (f.read(h, 12) != 12 || memcmp(h, "LIST", 4) != 0 || memcmp(h + 8, "movi", 4) != 0) return 0;
+  uint32_t moviSize;
+  memcpy(&moviSize, h + 4, 4);
+  if (moviSize < 4) return 0;
+
+  // Walk the few top-level chunks after movi (INFO LIST, then idx1)
+  uint32_t pos = MOVI_FOURCC + moviSize, fileSize = f.size();
+  for (int guard = 0; guard < 4 && pos + 8 <= fileSize; guard++) {
+    f.seek(pos);
+    if (f.read(h, 8) != 8) return 0;
+    uint32_t sz;
+    memcpy(&sz, h + 4, 4);
+    if (memcmp(h, "idx1", 4) == 0) {
+      // Entries: fourcc, flags, offset, size (16 bytes). Read in small batches.
+      uint8_t e[16 * 32];
+      uint32_t entries = sz / 16, read = 0;
+      int vIdx = 0;
+      while (read < entries) {
+        uint32_t n = entries - read;
+        if (n > 32) n = 32;
+        if (f.read(e, n * 16) != n * 16) return 0;
+        for (uint32_t i = 0; i < n; i++) {
+          const uint8_t *en = e + i * 16;
+          if (memcmp(en, "00dc", 4) != 0) continue;
+          if (vIdx++ != targetFrame) continue;
+          uint32_t off, len;
+          memcpy(&off, en + 8, 4);
+          memcpy(&len, en + 12, 4);
+          if (len == 0 || len > bufSize) return 0;
+          // Verify the chunk header the index points at before trusting it
+          f.seek(MOVI_FOURCC + off);
+          uint8_t ch[8];
+          if (f.read(ch, 8) != 8 || memcmp(ch, "00dc", 4) != 0) return 0;
+          return (f.read(buf, len) == len) ? len : 0;
+        }
+        read += n;
+      }
+      return 0;
+    }
+    pos += 8 + sz + (sz & 1);
+  }
+  return 0;
+}
+
 size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFrame) {
   if (!aviFile || !buf || bufSize == 0) return 0;
 
+  size_t n = extractAVIFrameIdx1(aviFile, buf, bufSize, targetFrame);
+  if (n > 0) return n;
+
+  // Fallback: walk the movi chunks from the start
   aviFile.seek(AVI_HEADER_SIZE);  // skip AVI header, enter MOVI
 
   int videoFrameIdx = 0;
@@ -438,137 +520,66 @@ size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFr
   return 0;  // target frame not found
 }
 
-// Display a single video detail view with thumbnail background + overlaid play icon and info.
-// Extracts frame 12 (0-indexed) from the AVI as thumbnail. Falls back to plain icon
-// if extraction fails.
+// Single video: frame 12 (~1.2 s in) as a 367x245 still, a large play button in
+// the centre (tap it or click the encoder to play).
 void drawGalleryVideoView() {
   if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
 
   const char *filePath = galleryFiles[galleryIndex];
-
-  // Try to extract a thumbnail frame (frame 12 ≈ 1.2s into video at 10fps)
   uint8_t *thumbBuf = dispBuf[0];  // safe — camera copy paused during gallery
   size_t thumbLen = 0;
-  float sizeMB = 0;
+  size_t fileBytes = 0;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     File aviFile = SD.open(filePath, FILE_READ);
     if (aviFile) {
-      sizeMB = aviFile.size() / 1048576.0f;
+      fileBytes = aviFile.size();
       thumbLen = extractAVIFrame(aviFile, thumbBuf, DISP_BUF_SIZE, 12);
       aviFile.close();
     }
     xSemaphoreGive(spiMutex);
   }
 
+  const int w = 367, h = 245;               // 480x320 at ~0.765
+  const int x = (SCREEN_W - w) / 2, y = UI_HEADER_H + 2;
+  uint16_t *view = jpegViewBuffer();
+  bool decoded = thumbLen > 0 && view && jpegDecodeScaled(thumbBuf, thumbLen, view, w, h);
+
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    tft.setTextDatum(middle_center);
+    if (decoded) tft.pushImage(x, y, w, h, view);
 
-    // Background: thumbnail or plain black
-    if (thumbLen > 0) {
-      // HVGA (480x320) at 0.5f = 240x160, centered on 320x240 screen
-      tft.drawJpg(thumbBuf, thumbLen, 40, 20, 240, 160, 0, 0, 0.5f);
-    }
+    // Play button
+    const int cx = SCREEN_W / 2, cy = MEDIA_CY, r = 40;
+    tft.fillCircle(cx, cy, r, TFT_BLACK);
+    tft.drawCircle(cx, cy, r, TFT_CYAN);
+    tft.drawCircle(cx, cy, r - 1, TFT_CYAN);
+    tft.fillTriangle(cx - 12, cy - 20, cx - 12, cy + 20, cx + 22, cy, TFT_CYAN);
 
-    // Header: index / total (top bar, on a dark strip)
-    tft.fillRect(0, 0, 320, 16, TFT_BLACK);
-    tft.setTextSize(1);
-    tft.setTextColor(TFT_WHITE);
-    char header[32];
-    snprintf(header, sizeof(header), "%d / %d", galleryIndex + 1, galleryFileCount);
-    tft.drawString(header, tft.width() / 2, 8);
-
-    // Play icon (triangle) with dark surround for visibility
-    int cx = tft.width() / 2;
-    int cy = 100;  // center of play icon
-    // Dark circle behind play button
-    tft.fillCircle(cx + 2, cy, 32, tft.color565(0, 0, 0));
-    tft.drawCircle(cx + 2, cy, 33, tft.color565(60, 60, 60));
-    // Play triangle
-    tft.fillTriangle(cx - 12, cy - 18, cx - 12, cy + 18, cx + 20, cy, TFT_CYAN);
-
-    // Filename on a dark background strip (strip leading /)
-    const char *dispName = filePath;
-    if (dispName[0] == '/') dispName++;
-    int nameW = strlen(dispName) * 12 + 16;  // approximate width at textSize 2
-    int nameX = (320 - nameW) / 2;
-    if (nameX < 0) nameX = 0;
-    tft.fillRect(nameX, 138, nameW, 22, tft.color565(0, 0, 0));
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
-    tft.drawString(dispName, tft.width() / 2, 149);
-
-    // File size on a dark background strip
-    char sizeStr[16];
-    snprintf(sizeStr, sizeof(sizeStr), "%.1f MB", sizeMB);
-    int sizeW = strlen(sizeStr) * 6 + 12;  // approximate width at textSize 1
-    int sizeX = (320 - sizeW) / 2;
-    tft.fillRect(sizeX, 164, sizeW, 14, tft.color565(0, 0, 0));
-    tft.setTextSize(1);
-    tft.setTextColor(0x7BEF);
-    tft.drawString(sizeStr, tft.width() / 2, 171);
-
-    // Footer
-    tft.fillRect(0, 218, 320, 22, TFT_BLACK);
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Click:Play  Long:Back", tft.width() / 2, 225);
-
-    tft.setTextDatum(top_left);
+    drawMediaChrome(filePath, fileBytes);
     xSemaphoreGive(spiMutex);
   }
 }
 
-// Draw the delete confirmation dialog.
+// Delete confirmation: file name and two large buttons, Cancel / Delete.
 void drawDeleteConfirm() {
   if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    uiDrawHeader("DELETE?", TFT_RED, true);
+
+    const char *name = galleryFiles[galleryIndex];
+    if (name[0] == '/') name++;
+    tft.setFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
-
-    // Title
-    tft.setTextSize(2);
-    tft.setTextColor(TFT_RED);
-    tft.drawString("DELETE FILE?", tft.width() / 2, 30);
-
-    // Filename
-    tft.setTextSize(1);
     tft.setTextColor(TFT_WHITE);
-    const char *dispName = galleryFiles[galleryIndex];
-    if (dispName[0] == '/') dispName++;
-    tft.drawString(dispName, tft.width() / 2, 60);
+    tft.drawString(name, SCREEN_W / 2, 96);
+    uiResetFont();
+    uiDrawInfoLine("This cannot be undone", 124);
 
-    // First option: Cancel (photos) or Play (videos)
-    tft.setTextSize(2);
-    bool isVideo = (galleryTypeSelection == 1);
-    if (deleteSelection == 0) {
-      tft.fillRoundRect(60, 90, 200, 40, 8, isVideo ? TFT_CYAN : TFT_GREEN);
-      tft.setTextColor(TFT_BLACK);
-    } else {
-      tft.drawRoundRect(60, 90, 200, 40, 8, 0x4208);
-      tft.setTextColor(0x7BEF);
-    }
-    tft.drawString(isVideo ? "Play" : "Cancel", tft.width() / 2, 110);
-
-    // Delete option
-    tft.setTextSize(2);
-    if (deleteSelection == 1) {
-      tft.fillRoundRect(60, 150, 200, 40, 8, TFT_RED);
-      tft.setTextColor(TFT_WHITE);
-    } else {
-      tft.drawRoundRect(60, 150, 200, 40, 8, 0x4208);
-      tft.setTextColor(0x7BEF);
-    }
-    tft.drawString("Delete", tft.width() / 2, 170);
-
-    // Footer
-    tft.setTextSize(1);
-    tft.setTextColor(0x4208);
-    tft.drawString("Long press: Back", tft.width() / 2, 225);
-
-    tft.setTextDatum(top_left);
+    uiDrawTile(DEL_CANCEL_BTN, "Cancel", "", TFT_GREEN, deleteSelection == 0);
+    uiDrawTile(DEL_DELETE_BTN, "Delete", "", TFT_RED, deleteSelection == 1);
     xSemaphoreGive(spiMutex);
   }
 }
@@ -577,6 +588,48 @@ void drawDeleteConfirm() {
 // Parses MOVI LIST for 00dc (JPEG) chunks, skips 01wb (audio) chunks.
 // Uses dispBuf[0] as frame read buffer (safe — camera copy is paused).
 // Runs in taskDisplay context; consumes encoder events for pause/stop.
+// ---- Video player control column (same geometry as the viewfinder column) ----
+// Status block: frame counter and playback time. Caller holds spiMutex.
+static void drawPlayerStatus(int frameNum, uint32_t frameTimeMs) {
+  const int x0 = VF_PANEL_X + 1, cx = VF_PANEL_CX;
+  tft.fillRect(x0, 0, VF_PANEL_W - 1, 90, TFT_BLACK);
+  uint32_t sec = (uint32_t)frameNum * frameTimeMs / 1000;
+  char t[16];
+  snprintf(t, sizeof(t), "%02u:%02u", (unsigned)(sec / 60), (unsigned)(sec % 60));
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(t, cx, 26);
+  tft.setFont(&fonts::FreeSans9pt7b);
+  tft.setTextColor(0x9CF3);
+  snprintf(t, sizeof(t), "frame %d", frameNum);
+  tft.drawString(t, cx, 58);
+  uiResetFont();
+}
+
+// Pause/play button (shutter position) and STOP (MENU position). Caller holds spiMutex.
+static void drawPlayerColumn(bool paused, int frameNum) {
+  const int x0 = VF_PANEL_X, cx = VF_PANEL_CX, cy = VF_SHUTTER_CY, r = VF_SHUTTER_R;
+  tft.fillRect(x0, 90, VF_PANEL_W, SCREEN_H - 90, TFT_BLACK);
+  tft.drawFastVLine(x0, 0, SCREEN_H, 0x2104);
+  tft.fillCircle(cx, cy, r, TFT_WHITE);
+  tft.fillCircle(cx, cy, r - 5, TFT_BLACK);
+  if (paused) {   // show "play"
+    tft.fillTriangle(cx - 14, cy - 22, cx - 14, cy + 22, cx + 24, cy, TFT_CYAN);
+  } else {        // show "pause"
+    tft.fillRect(cx - 18, cy - 20, 12, 40, TFT_WHITE);
+    tft.fillRect(cx + 6, cy - 20, 12, 40, TFT_WHITE);
+  }
+  tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, 0x2104);
+  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, TFT_RED);
+  tft.setFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_RED);
+  tft.drawString("STOP", cx, VF_MENU_Y + VF_MENU_H / 2);
+  uiResetFont();
+  if (frameNum == 0) drawPlayerStatus(0, 1);
+}
+
 void playVideoOnTFT() {
   if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) {
     appState = STATE_GALLERY_VIDEO_VIEW;
@@ -600,7 +653,7 @@ void playVideoOnTFT() {
       tft.setTextDatum(middle_center);
       tft.setTextSize(2);
       tft.setTextColor(TFT_RED);
-      tft.drawString("Cannot open file", tft.width() / 2, 110);
+      tft.drawString("Cannot open file", SCREEN_W / 2, SCREEN_H / 2);
       tft.setTextDatum(top_left);
       xSemaphoreGive(spiMutex);
     }
@@ -612,9 +665,11 @@ void playVideoOnTFT() {
 
   Serial.printf("[GAL] Playing: %s\n", filePath);
 
-  // Clear screen for playback
+  // Same layout as the viewfinder: video on the left, control column on the right
+  // (pause/play in the shutter position, STOP in the MENU position).
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    drawPlayerColumn(false, 0);
     xSemaphoreGive(spiMutex);
   }
 
@@ -643,27 +698,31 @@ void playVideoOnTFT() {
   bool stopped = false;
   int frameNum = 0;
   int unknownChunks = 0;
+  const uint32_t playStart = millis();
+  uint32_t lastStatus = 0;
+  // Playback clock: video frame k is due at clockStart + k * frameTimeMs. A frame
+  // that is already more than one frame late is skipped (not decoded), so the
+  // video plays at real speed and full size even though decoding a frame takes
+  // ~230 ms here (4:2:2 JPEG without JPEGDEC's SIMD path + scaling in PSRAM).
+  uint32_t clockStart = 0, pauseStart = 0;
+  int videoIdx = 0, skipped = 0;
 
   while (!stopped && appState == STATE_VIDEO_PLAYING) {
-    // Check for input events (pause/stop)
+    // Input: click / tap = pause-resume; long press, STOP or back = stop
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK) {
+      bool stopTap = (ev.type == INPUT_TOUCH_TAP) &&
+                     (vfMenuHit(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y));
+      if (ev.type == INPUT_ENC_LONG || stopTap) {
+        stopped = true;
+      } else if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {
         paused = !paused;
+        if (paused) pauseStart = millis();
+        else if (clockStart) clockStart += millis() - pauseStart;   // the clock stops while paused
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          if (paused) {
-            // Draw pause indicator (two vertical bars)
-            tft.fillRect(145, 5, 30, 20, TFT_BLACK);
-            tft.fillRect(148, 7, 8, 16, TFT_WHITE);
-            tft.fillRect(160, 7, 8, 16, TFT_WHITE);
-          } else {
-            // Clear pause indicator on resume
-            tft.fillRect(145, 5, 30, 20, TFT_BLACK);
-          }
+          drawPlayerColumn(paused, videoIdx);
           xSemaphoreGive(spiMutex);
         }
-      } else if (ev.type == INPUT_ENC_LONG) {
-        stopped = true;
       }
     }
 
@@ -672,15 +731,14 @@ void playVideoOnTFT() {
       continue;
     }
 
-    uint32_t frameStart = millis();
-
-    // ── Single mutex lock: read chunk header + data + draw ──
-    // Batching eliminates 3 extra FreeRTOS context switches per frame.
+    // ── Read the next chunk under the SPI mutex; decode a video frame outside
+    // it (JPEGDEC + scale), then take the mutex again only to push it.
     uint8_t tag[4];
     uint32_t chunkSize = 0;
     size_t bytesRead = 0;
     bool endOfData = false;
     bool drewFrame = false;  // only apply frame timing after a video frame
+    bool frameReady = false; // frameBuf holds a complete JPEG frame
 
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       bytesRead = aviFile.read(tag, 4);
@@ -696,18 +754,16 @@ void playVideoOnTFT() {
       // "00dc" = video frame (JPEG)
       else if (tag[0] == 0x30 && tag[1] == 0x30 && tag[2] == 0x64 && tag[3] == 0x63) {
         unknownChunks = 0;
-        if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
+        if (clockStart == 0) clockStart = millis();
+        const uint32_t due = clockStart + (uint32_t)videoIdx * frameTimeMs;
+        const bool late = (int32_t)(millis() - due) > (int32_t)frameTimeMs;
+        videoIdx++;
+        if (late) {
+          aviFile.seek(aviFile.position() + chunkSize);   // behind schedule: skip this frame
+          skipped++;
+        } else if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
           size_t rd = aviFile.read(frameBuf, chunkSize);
-          if (rd == chunkSize) {
-            tft.drawJpg(frameBuf, chunkSize, 40, 40, 240, 160, 0, 0, 0.5f);
-            frameNum++;
-            drewFrame = true;
-            // Frame counter overlay
-            tft.setTextSize(1);
-            tft.setTextColor(TFT_GREEN, TFT_BLACK);
-            tft.setCursor(4, 4);
-            tft.printf("F:%d", frameNum);
-          }
+          frameReady = (rd == chunkSize);
         } else {
           aviFile.seek(aviFile.position() + chunkSize);
         }
@@ -732,14 +788,42 @@ void playVideoOnTFT() {
 
     if (endOfData) break;
 
-    // Frame timing — only after rendering a video frame.
-    // Audio/unknown chunks loop back immediately with no delay so they
-    // don't double the effective per-frame interval.
-    if (drewFrame) {
-      uint32_t elapsed = millis() - frameStart;
-      if (elapsed < frameTimeMs) {
-        vTaskDelay(pdMS_TO_TICKS(frameTimeMs - elapsed));
+    if (frameReady) {
+      // 480x320 frame at 2/3 -> 320x213, vertically centred in the left area
+      const int vw = UI_W, vh = 213;
+      uint16_t *view = jpegViewBuffer();
+      uint32_t tD = micros();
+      bool decoded = view && jpegDecodeScaled(frameBuf, chunkSize, view, vw, vh);
+      uint32_t tDec = micros() - tD;
+      if (decoded && xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+        tD = micros();
+        tft.pushImage(0, (SCREEN_H - vh) / 2, vw, vh, view);
+        uint32_t tPush = micros() - tD;
+        frameNum++;
+        drewFrame = true;
+        if (millis() - lastStatus >= 500) {   // frame counter / time, 2 Hz
+          lastStatus = millis();
+          drawPlayerStatus(videoIdx, frameTimeMs);
+        }
+        xSemaphoreGive(spiMutex);
+        if (DEBUG_PERF) {
+          static uint32_t accD = 0, accP = 0, n = 0;
+          accD += tDec; accP += tPush;
+          if (++n == 20) {
+            Serial.printf("[PERF] playback: decode %.1f ms + push %.1f ms per frame (%u B)\n",
+                          accD / 20000.0f, accP / 20000.0f, (unsigned)chunkSize);
+            accD = accP = n = 0;
+          }
+        }
       }
+    }
+
+    // Frame timing — only after rendering a video frame: wait until the next
+    // frame is due (never when running late). Audio/unknown chunks loop back
+    // immediately so they don't add to the frame interval.
+    if (drewFrame) {
+      int32_t wait = (int32_t)(clockStart + (uint32_t)videoIdx * frameTimeMs - millis());
+      if (wait > 0) vTaskDelay(pdMS_TO_TICKS(wait));
     }
   }
 
@@ -749,16 +833,12 @@ void playVideoOnTFT() {
     xSemaphoreGive(spiMutex);
   }
 
-  Serial.printf("[GAL] Playback ended. Frames: %d, stopped: %d\n", frameNum, (int)stopped);
+  uint32_t playMs = millis() - playStart;
+  Serial.printf("[GAL] Playback ended. %d of %d frames shown (%d skipped) in %u ms (%.1f fps shown), stopped: %d\n",
+                frameNum, videoIdx, skipped, playMs, playMs ? frameNum * 1000.0f / playMs : 0.0f, (int)stopped);
 
-  if (stopped) {
-    // User pressed ENC_LONG during playback → offer delete
-    deleteSelection = 0;
-    appState = STATE_DELETE_CONFIRM;
-  } else {
-    // Natural EOF — return to video detail view
-    appState = STATE_GALLERY_VIDEO_VIEW;
-  }
+  // Stopped or finished: back to the video detail view (Delete lives there)
+  appState = STATE_GALLERY_VIDEO_VIEW;
   galleryNeedsRedraw = true;
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
 }
@@ -775,14 +855,13 @@ void runSlideshow() {
   if (galleryFileCount == 0) {
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.fillScreen(TFT_BLACK);
+      uiDrawHeader("SLIDESHOW", TFT_MAGENTA, false);
+      tft.setFont(&fonts::FreeSansBold18pt7b);
       tft.setTextDatum(middle_center);
-      tft.setTextSize(2);
       tft.setTextColor(TFT_RED);
-      tft.drawString("No photos found", tft.width() / 2, 100);
-      tft.setTextSize(1);
-      tft.setTextColor(0x4208);
-      tft.drawString("Add photos to SD card", tft.width() / 2, 130);
-      tft.setTextDatum(top_left);
+      tft.drawString("No photos found", SCREEN_W / 2, 150);
+      uiResetFont();
+      uiDrawInfoLine("Take some photos first", 196);
       xSemaphoreGive(spiMutex);
     }
     vTaskDelay(pdMS_TO_TICKS(2000));
@@ -800,36 +879,48 @@ void runSlideshow() {
                 galleryFileCount, camSettings.slideshow_interval);
 
   galleryIndex = 0;
+  int shownIndex = 0;          // photo currently on screen (galleryIndex = next one)
   bool paused = false;
   unsigned long lastAdvance = 0;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
+    tft.setFont(&fonts::FreeSansBold24pt7b);
     tft.setTextDatum(middle_center);
-    tft.setTextSize(2);
     tft.setTextColor(TFT_MAGENTA);
-    tft.drawString("SLIDESHOW", tft.width() / 2, 120);
-    tft.setTextDatum(top_left);
+    tft.drawString("SLIDESHOW", SCREEN_W / 2, SCREEN_H / 2);
+    uiResetFont();
     xSemaphoreGive(spiMutex);
   }
   vTaskDelay(pdMS_TO_TICKS(800));
 
   while (appState == STATE_SLIDESHOW) {
+    // Input: click / tap = pause-resume; swipe = next / previous now;
+    // long press or the back button = exit.
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
-      if (ev.type == INPUT_ENC_CLICK) {
+      bool backTap = (ev.type == INPUT_TOUCH_TAP) && UI_BACK_HIT.contains(ev.x, ev.y);
+      if (ev.type == INPUT_TOUCH_SWIPE && (ev.x == SWIPE_LEFT || ev.x == SWIPE_RIGHT)) {
+        int step = (ev.x == SWIPE_LEFT) ? 1 : -1;
+        galleryIndex = (shownIndex + step + galleryFileCount) % galleryFileCount;
+        paused = false;
+        lastAdvance = 0;       // show it now
+      } else if (!backTap && (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP)) {
         paused = !paused;
-        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          if (paused) {
-            tft.fillRect(4, 4, 26, 20, TFT_BLACK);
-            tft.fillRect(5, 5, 8, 18, TFT_WHITE);
-            tft.fillRect(16, 5, 8, 18, TFT_WHITE);
-          } else {
-            tft.fillRect(4, 4, 26, 20, TFT_BLACK);
+        if (paused) {
+          if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
+            const int cx = SCREEN_W / 2, cy = SCREEN_H / 2;
+            tft.fillCircle(cx, cy, 44, TFT_BLACK);
+            tft.drawCircle(cx, cy, 44, TFT_WHITE);
+            tft.fillRect(cx - 18, cy - 22, 12, 44, TFT_WHITE);
+            tft.fillRect(cx + 6, cy - 22, 12, 44, TFT_WHITE);
+            xSemaphoreGive(spiMutex);
           }
-          xSemaphoreGive(spiMutex);
+        } else {
+          galleryIndex = shownIndex;  // redraw the same photo without the pause icon
+          lastAdvance = 0;
         }
-      } else if (ev.type == INPUT_ENC_LONG) {
+      } else if (ev.type == INPUT_ENC_LONG || backTap) {
         Serial.println("[SLIDE] ENC_LONG: exiting slideshow.");
         freeGalleryFiles();
         appState = STATE_MENU_MAIN;
@@ -865,36 +956,45 @@ void runSlideshow() {
         xSemaphoreGive(spiMutex);
       }
 
+      // 1280x720 at 3/8 = 480x270, full width, vertically centred. Decoded
+      // outside the SPI mutex, pushed in one go.
+      uint32_t tD = micros();
+      bool decoded = jpgLen > 0 && jpegViewBuffer() &&
+                     jpegDecodeScaled(jpgBuf, jpgLen, jpegViewBuffer(), SCREEN_W, 270);
+      if (DEBUG_PERF) Serial.printf("[PERF] slideshow %s: %u B, decode %.1f ms\n",
+                                    filePath, (unsigned)jpgLen, (micros() - tD) / 1000.0f);
+
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         tft.fillScreen(TFT_BLACK);
-        if (jpgLen > 0) {
-          tft.drawJpg(jpgBuf, jpgLen, 0, 30, 320, 180, 0, 0, 0.25f);
+        if (decoded) {
+          tft.pushImage(0, (SCREEN_H - 270) / 2, SCREEN_W, 270, jpegViewBuffer());
         } else {
+          tft.setFont(&fonts::FreeSansBold12pt7b);
           tft.setTextDatum(middle_center);
-          tft.setTextSize(1);
           tft.setTextColor(TFT_RED);
-          tft.drawString("Cannot load photo", tft.width() / 2, 120);
-          tft.setTextDatum(top_left);
+          tft.drawString("Cannot load photo", SCREEN_W / 2, SCREEN_H / 2);
+          uiResetFont();
         }
-        tft.fillRect(0, 0, 320, 28, TFT_BLACK);
-        tft.setTextDatum(middle_center);
-        tft.setTextSize(1);
+        // Back button over the photo, index in the top band, name in the bottom band
+        const UiRect &b = UI_BACK_BTN;
+        tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, 0x2104);
+        tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, 0x7BEF);
+        tft.fillTriangle(b.x + b.w / 2 - 12, b.y + b.h / 2, b.x + b.w / 2 + 8, b.y + b.h / 2 - 14,
+                         b.x + b.w / 2 + 8, b.y + b.h / 2 + 14, TFT_WHITE);
+        char hdr[24];
+        snprintf(hdr, sizeof(hdr), "%d / %d", galleryIndex + 1, galleryFileCount);
+        tft.setFont(&fonts::FreeSans9pt7b);
+        tft.setTextDatum(top_right);
         tft.setTextColor(TFT_MAGENTA);
-        char hdr[32];
-        snprintf(hdr, sizeof(hdr), "Slideshow  %d / %d", galleryIndex + 1, galleryFileCount);
-        tft.drawString(hdr, tft.width() / 2, 10);
+        tft.drawString(hdr, SCREEN_W - 8, 4);
+        uiResetFont();
         const char *dispName = filePath;
         if (dispName[0] == '/') dispName++;
-        tft.setTextColor(0x7BEF);
-        tft.drawString(dispName, tft.width() / 2, 22);
-        tft.fillRect(0, 215, 320, 25, TFT_BLACK);
-        tft.setTextSize(1);
-        tft.setTextColor(0x4208);
-        tft.drawString("Click:Pause  Long:Exit", tft.width() / 2, 228);
-        tft.setTextDatum(top_left);
+        uiDrawInfoLine(dispName, SCREEN_H - 12);
         xSemaphoreGive(spiMutex);
       }
 
+      shownIndex = galleryIndex;
       galleryIndex = (galleryIndex + 1) % galleryFileCount;
       lastAdvance = millis();
     }
