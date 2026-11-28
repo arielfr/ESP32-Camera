@@ -201,6 +201,10 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 ## 7. Otros temas detectados
 - [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. El 2026-11-28 se reescribió con la pantalla nueva, el touch y el cableado en tablas (sección "Wiring").
 - [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
+- [ ] (Mejora) **Mantener la fecha y hora al apagar.** Opciones evaluadas:
+  - **Módulo RTC con pila (DS3231 o PCF8563 + CR2032) por I²C: la solución real.** Mantiene la hora años sin batería; se setea al sincronizar desde el portal. Necesita 2 GPIO (SDA/SCL) y hoy están los 11 ocupados: hay que decidir cuáles liberar (candidato: el LED flash en GPIO 4 + otro). El I²C de la cámara (SCCB) no sale a pines accesibles.
+  - Complemento barato: guardar la última hora conocida en NVS y restaurarla al arrancar (no avanza mientras está apagada, pero evita fechas de 1970 / de compilación).
+  - Alternativas descartadas por ahora: "apagado" por software con deep sleep (el reloj interno deriva minutos por día y gasta batería); NTP conectándose al WiFi de casa (solo funciona donde haya red conocida).
 
 ## 8. Interfaz touch + rotary encoder — ✅ implementado y probado el touch (2026-11-28); el encoder y el shutter físico siguen sin probar
 **Decisiones:**
