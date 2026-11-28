@@ -20,7 +20,23 @@ void loadCameraSettings() {
   camSettings.selftimer_seconds  = p.getInt("stimer", 0);
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
   const bool vflipMigrated = p.getBool("vflipmig", false);
+  const bool fxMigrated = p.getBool("fxmig", false);
   p.end();
+
+  // One-time migration of "fx": it used to hold the sensor effect id (0..6, Sepia
+  // = 6); it now holds the position in FX_NAMES. Sepia stays Sepia, the removed
+  // tints become None.
+  if (!fxMigrated) {
+    const int old = camSettings.special_effect;
+    camSettings.special_effect = (old == 6) ? FX_SEPIA : (old <= FX_GRAY ? old : FX_NONE);
+    Preferences w;
+    w.begin("cam", false);
+    w.putInt("fx", camSettings.special_effect);
+    w.putBool("fxmig", true);
+    w.end();
+    Serial.printf("[NVS] Effect %d -> %s (one-time migration).\n", old, FX_NAMES[camSettings.special_effect]);
+  }
+  camSettings.special_effect = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
 
   // One-time migration: the camera is now mounted upside down and V Flip defaults
   // to on, but boards that already saved settings kept vflip = 0. Turn it on once;
@@ -64,22 +80,26 @@ void saveCameraSettings() {
   Serial.println("[NVS] Camera settings saved.");
 }
 
-void applySettings(sensor_t *s) {
+void applySettings(sensor_t *s, bool withEffect) {
   if (!s) return;
   s->set_brightness(s, camSettings.brightness);
   s->set_contrast(s, camSettings.contrast);
   s->set_saturation(s, camSettings.saturation);
   s->set_ae_level(s, camSettings.ae_level);
   s->set_wb_mode(s, camSettings.wb_mode);
-  s->set_special_effect(s, camSettings.special_effect);
   s->set_hmirror(s, camSettings.hmirror);
   s->set_vflip(s, camSettings.vflip);
+
+  // Image effect, written last: it shares the SDE enable byte with brightness,
+  // contrast and saturation (each driver call overwrites it).
+  const int fx = withEffect ? camSettings.special_effect : FX_NONE;
+  s->set_special_effect(s, FX_SENSOR_ID[constrain(fx, 0, FX_COUNT - 1)]);
 
   // OV2640 special effects (Sepia, tints, Gray, Negative) work by writing fixed
   // U/V values into the same SDE registers the boost below touches. Writing the
   // boost after set_special_effect() overwrites those targets and silently
   // neutralises the effect. Only boost saturation when FX is "None".
-  if (camSettings.special_effect == 0) {
+  if (fx == FX_NONE) {
     // Direct SDE writes via BPADDR(0x7C) / BPDATA(0x7D) on the DSP bank push
     // saturation past the esp-idf API ceiling (~0x68 at level +2).
     //   enable byte 0x00: bit0=sat+hue, bit1=sat boost, bit2=bright+contrast
@@ -142,7 +162,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
   } else if (i == 4) {
     snprintf(valBuf, n, "%s", wbLabels[constrain(v, 0, 4)]);
   } else if (i == 5) {
-    snprintf(valBuf, n, "%s", FX_NAMES[constrain(v, 0, 6)]);
+    snprintf(valBuf, n, "%s", FX_NAMES[constrain(v, 0, FX_COUNT - 1)]);
   } else if (i == 6 || i == 7 || i == 11) {   // Mirror, Flip, Light
     snprintf(valBuf, n, "%s", v ? "On" : "Off");
   } else if (i == 9 || i == 10) {

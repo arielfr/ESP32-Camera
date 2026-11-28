@@ -1052,7 +1052,7 @@ static void handleNavEvent(const InputEvent &ev) {
           case 2: val = &camSettings.saturation;    lo = -2; hi = 2; break;
           case 3: val = &camSettings.ae_level;      lo = -2; hi = 2; break;
           case 4: val = &camSettings.wb_mode;       lo = 0;  hi = 4; break;
-          case 5: val = &camSettings.special_effect; lo = 0; hi = 6; break;
+          case 5: val = &camSettings.special_effect; lo = 0; hi = FX_COUNT - 1; break;
           case 6: val = &camSettings.hmirror;       lo = 0;  hi = 1; break;
           case 7: val = &camSettings.vflip;         lo = 0;  hi = 1; break;
           case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
@@ -2133,7 +2133,9 @@ void initCamera(pixformat_t format, framesize_t size, int jpeg_quality) {
 
   sensor_t *s = esp_camera_sensor_get();
   if (s) {
-    applySettings(s);
+    // Image effects are for photos (and the preview that frames them), not video
+    const bool isVideo = (format == VIDEO_MODE && size == VIDEO_RESOLUTION);
+    applySettings(s, !isVideo);
 
     // These are always-on control flags, not user-tuneable.
     s->set_whitebal(s, 1);

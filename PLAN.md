@@ -244,4 +244,6 @@ Elegidas por el usuario de una lista de ideas.
 - [ ] Sin SD: el viewfinder queda en ~14,8 FPS salvo un tirón cada ~15 s. Al poner la SD y apretar el disparador, se monta enseguida (puede hacer falta un segundo toque).
 - [ ] GRID y FX con el dedo y con el encoder; que se recuerden tras reiniciar. Que el efecto se vea también en la foto HD.
 - [ ] Contador de fotos: valor razonable y que baje al sacar una foto. Log `[SD] Cluster size: …`.
+- [x] **Efectos** (2026-11-28): se probaron tonos propios (Vintage, Cyano, Cold, Noir, Faded) escribiendo los registros SDE del OV2640, pero en el panel no se distinguían de Gray, así que se quitaron. Quedan **None, Neg, Gray y Sepia**. NVS `fx` ahora guarda la posición en `FX_NAMES` (migración única `fxmig`: Sepia 6 → 3, los tintes Red/Green/Blue → None). Lección: `set_reg()` no sirve para el SDE (lee antes de escribir y la escritura no llega); hay que escribir con la secuencia del driver. Los efectos aplican al preview y a las fotos, **no al video** (`applySettings(s, false)`). El realce de saturación de "None" usa `set_reg()`: puede que nunca haya funcionado (sin verificar).
+- [ ] Probar en la placa: Neg, Gray y Sepia en el preview y en la foto HD, y que el video se grabe sin efecto.
 

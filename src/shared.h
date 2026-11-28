@@ -94,10 +94,14 @@ inline int photoQualityLevel(int q) {
 }
 #define IDLE_JPEG_QUALITY 0
 
-// Image effects (OV2640 special_effect values 0..FX_COUNT-1): Settings > Effect
-// and the FX button of the viewfinder.
-static constexpr int FX_COUNT = 7;
-static constexpr const char *FX_NAMES[FX_COUNT] = { "None", "Neg", "Gray", "Red", "Green", "Blue", "Sepia" };
+// Image effects (Settings > Effect and the viewfinder FX button), applied by the
+// sensor, on the preview and photos (not video). NVS "fx" holds the position in
+// this list (migrated once from the sensor id, see loadCameraSettings()).
+// Own tints written to the sensor's SDE registers were tried and dropped: on this
+// panel they could not be told apart from Gray.
+enum { FX_NONE, FX_NEG, FX_GRAY, FX_SEPIA, FX_COUNT };
+static constexpr const char *FX_NAMES[FX_COUNT] = { "None", "Neg", "Gray", "Sepia" };
+static constexpr int FX_SENSOR_ID[FX_COUNT] = { 0, 1, 2, 6 };   // esp32-camera set_special_effect()
 // While recording, draw the preview for 1 of every N frames (1 = every frame).
 // 3: ~3 FPS preview, the recording itself gets the bus (measured: 1 -> ~5 FPS,
 // 2 -> ~9 FPS at quality 12).
@@ -529,7 +533,8 @@ void runSlideshow();
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
 void loadCameraSettings();
 void saveCameraSettings();
-void applySettings(sensor_t *s);
+// withEffect = false: video, which is always recorded without the image effect.
+void applySettings(sensor_t *s, bool withEffect = true);
 void drawSettingsMenu();
 void drawMenuMain();
 

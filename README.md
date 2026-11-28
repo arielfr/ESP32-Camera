@@ -169,7 +169,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 ### Viewfinder
 - The 320×240 live preview is on the left. The column on the right shows FPS, SD status (`SD` / `NO SD` / `SD FULL`) and the firmware version, plus the round **shutter** button and the **MENU** button.
 - Above the preview, on the left: **photos left** on the card (estimated from the free space, the current Photo Quality and the card's cluster size; orange below 20).
-- Below the preview: **GRID** toggles a rule-of-thirds overlay, **FX** cycles the image effect (None, Neg, Gray, Red, Green, Blue, Sepia; same as Settings → Effect). Both are remembered. Their tap zones reach a little into the bottom of the preview.
+- Below the preview: **GRID** toggles a rule-of-thirds overlay, **FX** cycles the image effect (None, Neg, Gray, Sepia; same as Settings → Effect). Effects apply to the preview and photos; videos are always recorded without them. Both are remembered. Their tap zones reach a little into the bottom of the preview.
 - Touching the rest of the preview does nothing, so photos are never taken by accident.
 - **Encoder turn** = next / previous image effect (like FX).
 - **Encoder click** = MENU button = open the main menu.
