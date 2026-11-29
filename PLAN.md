@@ -240,7 +240,7 @@ Elegidas por el usuario de una lista de ideas.
 
 **A verificar en la placa:**
 - [ ] Grabar y cortar la energía a mitad de la grabación → al arrancar, el log muestra `[REC] Recovered …` y el video se reproduce (galería y VLC; duraciones de audio y video iguales, regla 10).
-- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD REMOVED`; al volver a ponerla, se recupera el clip.
+- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD WRITE ERROR` (desde el punto 10 ya no se distingue "sacada" de "falló la escritura"); al volver a ponerla, se recupera el clip.
 - [ ] FPS de grabación con el flush cada 1 s (`[REC] Actual FPS`, antes ~9,8).
 - [ ] Sin SD: el viewfinder queda en ~14,8 FPS salvo un tirón cada ~15 s. Al poner la SD y apretar el disparador, se monta enseguida (puede hacer falta un segundo toque).
 - [ ] GRID y FX con el dedo y con el encoder; que se recuerden tras reiniciar. Que el efecto se vea también en la foto HD.
@@ -270,13 +270,16 @@ Salieron de una revisión de todo `src/`.
 - [x] **Miniaturas:** se vuelve a crear `/.thumbs` si falta (antes quedaba un flag estático en `true` después de cambiar la tarjeta).
 - [x] **Portal:** las filas de archivos se arman con el DOM (`textContent` y `addEventListener`), sin HTML con el nombre del archivo, para evitar XSS. `/api/files` suelta `spiMutex` cada 16 archivos y lista solo los nombres que acepta `validateFileParam`.
 - [x] **Galería:** se ignoran los nombres que no entran en `GALLERY_NAME_LEN`. Antes se truncaban y no se podían abrir ni borrar.
+- [x] **Slideshow** (encontrado al probar por serie): si el shutter libera la lista mientras carga una foto, el slideshow espera a que `emergencyExitToIdle()` ponga IDLE. Antes salía un instante a MENU_MAIN.
+
+La prueba por serie usó una entrada de comandos temporal (shutter, encoder, toques), que ya se sacó del código.
 
 **A verificar en la placa**
-- [ ] Reproducir un video y apretar el shutter (corto): tiene que volver al viewfinder. Mantenerlo apretado: tiene que empezar a grabar y frenar bien.
-- [ ] Slideshow: apretar el shutter varias veces justo cuando cambia la foto. No debe reiniciarse la placa.
-- [ ] Grilla de fotos sin miniaturas guardadas (borrar `/.thumbs`): apretar "atrás" mientras se dibujan. No debe colgarse ni reiniciarse.
-- [ ] Borrar una foto y un video desde la galería: tienen que volver a la grilla correcta.
-- [ ] Settings con el dedo: las flechas y el swipe avanzan de a una página y se frenan en el principio y en el final.
+- [x] Reproducir un video y apretar el shutter (corto): tiene que volver al viewfinder. Mantenerlo apretado: tiene que empezar a grabar y frenar bien. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla.
+- [x] Slideshow: apretar el shutter varias veces justo cuando cambia la foto. No debe reiniciarse la placa. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (11 intentos con distintos tiempos.)
+- [x] Grilla de fotos sin miniaturas guardadas (borrar `/.thumbs`): apretar "atrás" mientras se dibujan. No debe colgarse ni reiniciarse. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. ("Atrás" y shutter en 7 momentos distintos.)
+- [x] Borrar una foto y un video desde la galería: tienen que volver a la grilla correcta. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (Se borraron solo archivos de prueba.)
+- [x] Settings con el dedo: las flechas y el swipe avanzan de a una página y se frenan en el principio y en el final. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (Índices 0→7→11→14 y 14→10→6→0.)
 - [ ] Modo WiFi: dejar el dedo apoyado 1 s no tiene que salir. El botón atrás sí sale.
 - [ ] Sacar la SD, volver a ponerla (o poner otra recién formateada) sin reiniciar y abrir la galería: se vuelve a crear `/.thumbs` y la segunda vez carga rápido.
 - [ ] Portal: la lista, la descarga, el borrado individual, la selección múltiple y el borrado por lotes siguen funcionando.

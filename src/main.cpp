@@ -35,6 +35,12 @@ std::atomic<uint32_t> sdClusterBytes{32 * 1024};
 static std::atomic<uint32_t> sdCardMB{0};   // raw card size in MB (10^6), for the "SD 64GB" label
 int videoNumber = 0;
 unsigned long recordingStartTime = 0;
+// Free space when the recording started (KB, 0 = unknown) and why the recorder
+// asked to stop (EVT_SD_STOP): taskSDMonitor doesn't poll while recording, so the
+// recorder itself stops before the card is full, leaving room for idx1/INFO.
+static uint32_t recFreeAtStartKB = 0;
+enum RecStopReason : uint8_t { REC_STOP_NONE, REC_STOP_FULL, REC_STOP_WRITE_ERROR };
+static std::atomic<uint8_t> recStopReason{REC_STOP_NONE};
 File videoFile;
 TaskHandle_t taskDisplayHandle = NULL;
 
@@ -961,12 +967,7 @@ static void handleNavEvent(const InputEvent &ev) {
           Serial.printf("[GAL] Delete %s: %s\n", galleryFiles[galleryIndex], ok ? "OK" : "FAIL");
           if (ok) {
             thumbRemoveFile(galleryFiles[galleryIndex]);
-            free(galleryFiles[galleryIndex]);
-            for (int i = galleryIndex; i < galleryFileCount - 1; i++) {
-              galleryFiles[i] = galleryFiles[i + 1];
-            }
-            galleryFileCount--;
-            if (galleryIndex >= galleryFileCount && galleryIndex > 0) galleryIndex--;
+            galleryRemoveEntry(galleryIndex);   // under the list mutex (taskDisplay reads it)
           }
           // Return to grid view (or type selector if empty)
           if (galleryFileCount > 0) {
@@ -1250,12 +1251,11 @@ static void taskInput(void *pvParameters) {
           // Take photo — respect self-timer if configured
           bool canSave = false;
           String errMsg = "";
-          if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(100))) {
-            if (!globalSDState.isMounted) errMsg = "NO SD CARD!";
-            else if (globalSDState.isFull)  errMsg = "SD FULL!";
-            else canSave = true;
-            xSemaphoreGive(spiMutex);
-          }
+          // Plain flag reads (no spiMutex): with a timeout, a busy bus (e.g. the
+          // SD monitor retrying a mount, ~600 ms) silently dropped the photo.
+          if (!globalSDState.isMounted) errMsg = "NO SD CARD!";
+          else if (globalSDState.isFull)  errMsg = "SD FULL!";
+          else canSave = true;
           if (canSave) {
             if (camSettings.selftimer_seconds > 0) {
               // Intercept: show countdown, then fire the photo at 0.
@@ -1316,13 +1316,10 @@ static void taskInput(void *pvParameters) {
 
         bool cardReady = false;
         String errorMsg = "";
-        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(100))) {
-          if (!globalSDState.isMounted) errorMsg = "NO SD CARD!";
-          else if (globalSDState.isFull)  errorMsg = "SD FULL!";
-          else if (aviRecoveryBusy)       errorMsg = "FIXING LAST VIDEO";
-          else cardReady = true;
-          xSemaphoreGive(spiMutex);
-        }
+        if (!globalSDState.isMounted) errorMsg = "NO SD CARD!";
+        else if (globalSDState.isFull)  errorMsg = "SD FULL!";
+        else if (aviRecoveryBusy)       errorMsg = "FIXING LAST VIDEO";
+        else cardReady = true;
         if (cardReady) {
           sendEvent(INPUT_BTN_LONG);
           xEventGroupSetBits(appEvents, EVT_START_RECORDING);
@@ -1552,6 +1549,8 @@ static void taskCapture(void *pvParameters) {
       }
 
       if (started) {
+        recFreeAtStartKB = sdFreeKB.load();
+        recStopReason = REC_STOP_NONE;
         initMicrophone();
         recPoolWriteIdx = 0;
         recordingStartTime = millis();
@@ -1566,6 +1565,13 @@ static void taskCapture(void *pvParameters) {
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
         tft.fillScreen(TFT_BLACK);
         xSemaphoreGive(spiMutex);
+      }
+      if (!started) {
+        // Back to the preview mode: VIDEO_MODE delivers JPEG, which the
+        // viewfinder would push as RGB565 garbage.
+        initCamera(IDLE_MODE, IDLE_RESOLUTION, IDLE_JPEG_QUALITY);
+        sdRequestCheck();
+        showTFTMessage("SD WRITE ERROR", TFT_RED, 2000);
       }
       continue;
     }
@@ -1605,7 +1611,7 @@ static void taskCapture(void *pvParameters) {
           tft.setCursor(ox + 20, oy + 90);
           tft.print("REC STOPPED");
           tft.setCursor(ox + 20, oy + 120);
-          tft.print(globalSDState.isMounted ? "SD FULL!" : "SD REMOVED!");
+          tft.print(recStopReason == REC_STOP_FULL ? "SD FULL!" : "SD WRITE ERROR");
         } else {
           const int ox = vfOriginX(), oy = vfOriginY();
           tft.fillRoundRect(ox + 60, oy + 85, 200, 50, 8, TFT_WHITE);
@@ -1622,7 +1628,9 @@ static void taskCapture(void *pvParameters) {
       // Gallery thumbnail from the saved copy of frame 12, while the banner is up
       const uint32_t bannerShown = millis();
       size_t thumbLen = recThumbLen.exchange(0);
-      if (!wasSdStop && thumbLen > 0) {
+      // A clip stopped because the card was almost full is complete; one stopped
+      // by a write error may not be.
+      if ((!wasSdStop || recStopReason == REC_STOP_FULL) && thumbLen > 0) {
         uint32_t fileSize = 0;
         if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
           File vf = SD.open(recVideoPath, FILE_READ);
@@ -2018,8 +2026,20 @@ static void taskRecorder(void *pvParameters) {
           // Commit the file size to the directory about once a second: without it
           // a power loss leaves a 0-byte file and recoverInterruptedVideo() has
           // nothing to work with.
-          if (ok && avi_total_frames % AVI_FLUSH_FRAMES == 0) videoFile.flush();
+          if (ok && avi_total_frames % AVI_FLUSH_FRAMES == 0) {
+            videoFile.flush();
+            // Stop while SD_RESERVE_BYTES are still free: endAVI() needs room for
+            // INFO + idx1, or the clip is left unplayable.
+            if (appState == STATE_RECORDING && recFreeAtStartKB > 0 &&
+                (uint64_t)videoFile.position() + SD_RESERVE_BYTES >= (uint64_t)recFreeAtStartKB * 1024) {
+              Serial.println("[REC] Card almost full, stopping recording.");
+              recStopReason = REC_STOP_FULL;
+              globalSDState.isFull = true;
+              xEventGroupSetBits(appEvents, EVT_SD_STOP);
+            }
+          }
           if (!ok) {
+            recStopReason = REC_STOP_WRITE_ERROR;
             Serial.println("Write error! Requesting recording stop (SD lost).");
             xSemaphoreGive(spiMutex);
             xSemaphoreGive(recPoolFree);
@@ -2421,6 +2441,13 @@ static void runTimelapse() {
 
     // ── Time to capture? ──
     if (sinceCapture >= (unsigned long)interval * 1000) {
+      // Stop at the reserve, like single photos: past it the saves fail and the
+      // timelapse used to loop on "Save failed!" forever.
+      if (!globalSDState.isMounted || globalSDState.isFull) {
+        Serial.println("[TL] SD full or missing, stopping.");
+        showTFTMessage(globalSDState.isMounted ? "SD FULL!" : "NO SD CARD!", TFT_RED, 2000);
+        break;
+      }
       // Show capturing indicator
       if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
         drawTimelapseStatus("CAPTURING...", TFT_GREEN, 0, captureCount, interval,
@@ -2461,6 +2488,13 @@ static void runTimelapse() {
                 Serial.printf("[TL] Saved: %s (%u bytes)\n", path.c_str(), fb->len);
                 strncpy(tlThumbPath, path.c_str(), sizeof(tlThumbPath) - 1);
                 tlThumbSize = fb->len + exifLen;
+                // Space used now (taskSDMonitor corrects it later), so isFull
+                // trips at the reserve even between monitor polls
+                const uint32_t cl = max<uint32_t>(sdClusterBytes.load(), 512);
+                const uint32_t usedKB = ((tlThumbSize + cl - 1) / cl * cl) / 1024;
+                uint32_t f = sdFreeKB.load();
+                sdFreeKB = f > usedKB ? f - usedKB : 0;
+                if ((uint64_t)sdFreeKB.load() * 1024 < SD_RESERVE_BYTES) globalSDState.isFull = true;
               } else {
                 Serial.printf("[TL] Write incomplete (EXIF inject)\n");
               }

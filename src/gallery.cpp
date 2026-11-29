@@ -2,8 +2,54 @@
 
 // ================= GALLERY FUNCTIONS =================
 
+// The file list is built and freed by taskInput (scan, back navigation, delete,
+// shutter exit) and read by taskDisplay (grid, views, player, slideshow), which
+// run on different cores. galleryListMutex guards the array and the count; it is
+// only held for short memory operations (never while taking another mutex), so
+// readers copy the path they need with galleryCopyPath() and work on the copy.
+static SemaphoreHandle_t galleryListMutex = nullptr;
+
+static void galleryLock()   { if (galleryListMutex) xSemaphoreTake(galleryListMutex, portMAX_DELAY); }
+static void galleryUnlock() { if (galleryListMutex) xSemaphoreGive(galleryListMutex); }
+
+// Frees the list. Caller holds galleryListMutex.
+static void freeGalleryFilesLocked() {
+  if (galleryFiles) {
+    for (int i = 0; i < galleryFileCount; i++) {
+      if (galleryFiles[i]) free(galleryFiles[i]);
+    }
+    free(galleryFiles);
+    galleryFiles = nullptr;
+  }
+  galleryFileCount = 0;
+  galleryIndex = 0;
+}
+
+bool galleryCopyPath(int idx, char *out, size_t n) {
+  bool ok = false;
+  galleryLock();
+  if (galleryFiles && idx >= 0 && idx < galleryFileCount && galleryFiles[idx]) {
+    strncpy(out, galleryFiles[idx], n - 1);
+    out[n - 1] = '\0';
+    ok = true;
+  }
+  galleryUnlock();
+  return ok;
+}
+
+void galleryRemoveEntry(int idx) {
+  galleryLock();
+  if (galleryFiles && idx >= 0 && idx < galleryFileCount) {
+    free(galleryFiles[idx]);
+    for (int i = idx; i < galleryFileCount - 1; i++) galleryFiles[i] = galleryFiles[i + 1];
+    galleryFileCount--;
+    if (galleryIndex >= galleryFileCount && galleryIndex > 0) galleryIndex--;
+  }
+  galleryUnlock();
+}
+
 // Scan SD root for .jpg or .avi files into PSRAM-backed array.
-// Call freeGalleryFiles() before re-scanning or exiting gallery.
+// The new list is built aside (the scan holds spiMutex) and swapped in at the end.
 void scanGalleryFiles(bool videosOnly) {
   freeGalleryFiles();
   if (!globalSDState.isMounted) return;
@@ -11,8 +57,8 @@ void scanGalleryFiles(bool videosOnly) {
   const char *ext = videosOnly ? ".avi" : ".jpg";
 
   // Allocate pointer array in PSRAM (2000 * 4 = 8KB — negligible)
-  galleryFiles = (char**)ps_malloc(GALLERY_MAX_FILES * sizeof(char*));
-  if (!galleryFiles) {
+  char **list = (char**)ps_malloc(GALLERY_MAX_FILES * sizeof(char*));
+  if (!list) {
     Serial.println("[GAL] PSRAM alloc failed for file index");
     return;
   }
@@ -25,17 +71,19 @@ void scanGalleryFiles(bool videosOnly) {
       while (f && count < GALLERY_MAX_FILES) {
         if (!f.isDirectory()) {
           String name = f.name();
-          if (name.endsWith(ext)) {
-            galleryFiles[count] = (char*)ps_malloc(GALLERY_NAME_LEN);
-            if (galleryFiles[count]) {
+          // Longer names would be truncated and then not found on open/delete
+          size_t stored = name.length() + (name.startsWith("/") ? 0 : 1);
+          if (name.endsWith(ext) && stored < GALLERY_NAME_LEN) {
+            list[count] = (char*)ps_malloc(GALLERY_NAME_LEN);
+            if (list[count]) {
               // f.name() may or may not include leading '/' depending on
               // ESP32 Arduino core version. Normalize to always have '/'.
               if (name.startsWith("/")) {
-                strncpy(galleryFiles[count], name.c_str(), GALLERY_NAME_LEN - 1);
+                strncpy(list[count], name.c_str(), GALLERY_NAME_LEN - 1);
               } else {
-                snprintf(galleryFiles[count], GALLERY_NAME_LEN, "/%s", name.c_str());
+                snprintf(list[count], GALLERY_NAME_LEN, "/%s", name.c_str());
               }
-              galleryFiles[count][GALLERY_NAME_LEN - 1] = '\0';
+              list[count][GALLERY_NAME_LEN - 1] = '\0';
               count++;
             }
           }
@@ -47,14 +95,12 @@ void scanGalleryFiles(bool videosOnly) {
     xSemaphoreGive(spiMutex);
   }
 
-  galleryFileCount = count;
-
   // Sort descending by embedded number (newest/highest first).
   // Filenames follow patterns like /hd_pic_42.jpg, /vid_7.avi; the trailing
   // number is compared numerically so pic_10 > pic_9. qsort (O(n log n)): the
   // old insertion sort hit its worst case, because FAT lists files oldest first.
-  if (galleryFileCount > 1) {
-    qsort(galleryFiles, galleryFileCount, sizeof(char*), [](const void *a, const void *b) {
+  if (count > 1) {
+    qsort(list, count, sizeof(char*), [](const void *a, const void *b) {
       auto num = [](const char *s) {
         const char *p = s + strlen(s) - 1;
         while (p > s && *p != '_') p--;
@@ -65,21 +111,20 @@ void scanGalleryFiles(bool videosOnly) {
     });
   }
 
+  galleryLock();
+  freeGalleryFilesLocked();
+  galleryFiles = list;
+  galleryFileCount = count;
   galleryIndex = 0;
-  Serial.printf("[GAL] Found %d %s files\n", galleryFileCount, videosOnly ? "video" : "photo");
+  galleryUnlock();
+  Serial.printf("[GAL] Found %d %s files\n", count, videosOnly ? "video" : "photo");
 }
 
 // Release gallery file index memory.
 void freeGalleryFiles() {
-  if (galleryFiles) {
-    for (int i = 0; i < galleryFileCount; i++) {
-      if (galleryFiles[i]) free(galleryFiles[i]);
-    }
-    free(galleryFiles);
-    galleryFiles = nullptr;
-  }
-  galleryFileCount = 0;
-  galleryIndex = 0;
+  galleryLock();
+  freeGalleryFilesLocked();
+  galleryUnlock();
 }
 
 // Grid page index (0-indexed). Reset on gallery entry.
@@ -109,6 +154,7 @@ static LGFX_Sprite thumbSprite;                    // decodes into / pushes thum
 void thumbInit() {
   thumbBuf = (uint16_t*)ps_malloc(THUMB_BYTES);
   thumbBufMutex = xSemaphoreCreateMutex();
+  galleryListMutex = xSemaphoreCreateMutex();
   if (!thumbBuf) Serial.println("[ERR] Thumbnail buffer alloc failed.");
 }
 
@@ -148,9 +194,10 @@ static void thumbWriteFile(const char *path, uint32_t srcSize) {
   char tp[48];
   thumbFilePath(path, tp, sizeof(tp));
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    static bool dirReady = false;
-    if (!dirReady) dirReady = SD.exists(THUMB_DIR) || SD.mkdir(THUMB_DIR);
+    // Create the folder only when the open fails: a cached "folder exists" flag
+    // went stale after swapping the card without a reboot.
     File tf = SD.open(tp, FILE_WRITE);
+    if (!tf && SD.mkdir(THUMB_DIR)) tf = SD.open(tp, FILE_WRITE);
     if (tf) {
       ThumbFileHdr th = { {'T', 'H', 'B', '1'}, srcSize, THUMB_W, THUMB_H };
       tf.write((const uint8_t*)&th, sizeof(th));
@@ -203,8 +250,8 @@ void thumbSaveFromJpeg(const char *path, const uint8_t *jpg, size_t len, uint32_
 // Caller must NOT hold spiMutex — this function acquires it internally.
 static void renderThumbCell(int col, int row, int fileIdx, bool isVideo) {
   UiRect c = gridCellRect(row * GRID_COLS + col);
-  if (fileIdx >= galleryFileCount || !thumbBuf) return;
-  const char *path = galleryFiles[fileIdx];
+  char path[GALLERY_NAME_LEN];
+  if (!thumbBuf || !galleryCopyPath(fileIdx, path, sizeof(path))) return;
 
   xSemaphoreTake(thumbBufMutex, portMAX_DELAY);
   uint8_t *buf = dispBuf[0];
@@ -382,10 +429,9 @@ static void drawMediaChrome(const char *filePath, size_t bytes) {
 // Single photo: 1280x720 JPEG scaled to 435x245 below the header.
 // Reads the file into dispBuf[0] (free: the camera copy is paused in gallery states).
 void drawGalleryPhotoView() {
-  if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
   if (!globalSDState.isMounted) return;
-
-  const char *filePath = galleryFiles[galleryIndex];
+  char filePath[GALLERY_NAME_LEN];
+  if (!galleryCopyPath(galleryIndex, filePath, sizeof(filePath))) return;
   uint8_t *jpgBuf = dispBuf[0];
   size_t jpgLen = 0;
   size_t fileBytes = 0;
@@ -485,6 +531,15 @@ static size_t extractAVIFrameIdx1(File &f, uint8_t *buf, size_t bufSize, int tar
   return 0;
 }
 
+// Skips `chunkSize` bytes of chunk data. False if that goes past the end of the
+// file: a corrupt size (e.g. 0xFFFFFFF8) would otherwise wrap the 32-bit
+// position back onto the same chunk and loop forever with spiMutex held.
+static bool aviSkipChunk(File &f, uint32_t chunkSize) {
+  uint64_t next = (uint64_t)f.position() + chunkSize;
+  if (next > f.size()) return false;
+  return f.seek((uint32_t)next);
+}
+
 size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFrame) {
   if (!aviFile || !buf || bufSize == 0) return 0;
 
@@ -514,7 +569,7 @@ size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFr
     }
 
     // Skip this chunk's data (seek past it)
-    aviFile.seek(aviFile.position() + chunkSize);
+    if (!aviSkipChunk(aviFile, chunkSize)) break;
   }
 
   return 0;  // target frame not found
@@ -523,9 +578,8 @@ size_t extractAVIFrame(File &aviFile, uint8_t *buf, size_t bufSize, int targetFr
 // Single video: frame 12 (~1.2 s in) as a 367x245 still, a large play button in
 // the centre (tap it or click the encoder to play).
 void drawGalleryVideoView() {
-  if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
-
-  const char *filePath = galleryFiles[galleryIndex];
+  char filePath[GALLERY_NAME_LEN];
+  if (!galleryCopyPath(galleryIndex, filePath, sizeof(filePath))) return;
   uint8_t *thumbBuf = dispBuf[0];  // safe — camera copy paused during gallery
   size_t thumbLen = 0;
   size_t fileBytes = 0;
@@ -563,13 +617,14 @@ void drawGalleryVideoView() {
 
 // Delete confirmation: file name and two large buttons, Cancel / Delete.
 void drawDeleteConfirm() {
-  if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) return;
+  char path[GALLERY_NAME_LEN];
+  if (!galleryCopyPath(galleryIndex, path, sizeof(path))) return;
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     uiDrawHeader("DELETE?", TFT_RED, true);
 
-    const char *name = galleryFiles[galleryIndex];
+    const char *name = path;
     if (name[0] == '/') name++;
     uiFont(&fonts::FreeSansBold12pt7b);
     tft.setTextDatum(middle_center);
@@ -630,14 +685,21 @@ static void drawPlayerColumn(bool paused, int frameNum) {
   if (frameNum == 0) drawPlayerStatus(0, 1);
 }
 
-void playVideoOnTFT() {
-  if (galleryFileCount == 0 || galleryIndex >= galleryFileCount) {
-    appState = STATE_GALLERY_VIDEO_VIEW;
+// Back to the video detail view, unless another task already moved on (a shutter
+// press during playback goes to IDLE and must stay there).
+static void leavePlayer() {
+  if (appStateTransition(STATE_VIDEO_PLAYING, STATE_GALLERY_VIDEO_VIEW)) {
     galleryNeedsRedraw = true;
+    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+  }
+}
+
+void playVideoOnTFT() {
+  char filePath[GALLERY_NAME_LEN];
+  if (!galleryCopyPath(galleryIndex, filePath, sizeof(filePath))) {
+    leavePlayer();
     return;
   }
-
-  const char *filePath = galleryFiles[galleryIndex];
 
   File aviFile;
   bool opened = false;
@@ -658,8 +720,7 @@ void playVideoOnTFT() {
       xSemaphoreGive(spiMutex);
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
-    appState = STATE_GALLERY_VIDEO_VIEW;
-    galleryNeedsRedraw = true;
+    leavePlayer();
     return;
   }
 
@@ -759,19 +820,19 @@ void playVideoOnTFT() {
         const bool late = (int32_t)(millis() - due) > (int32_t)frameTimeMs;
         videoIdx++;
         if (late) {
-          aviFile.seek(aviFile.position() + chunkSize);   // behind schedule: skip this frame
+          if (!aviSkipChunk(aviFile, chunkSize)) endOfData = true;   // behind schedule: skip this frame
           skipped++;
         } else if (chunkSize > 0 && chunkSize <= DISP_BUF_SIZE && frameBuf) {
           size_t rd = aviFile.read(frameBuf, chunkSize);
           frameReady = (rd == chunkSize);
         } else {
-          aviFile.seek(aviFile.position() + chunkSize);
+          if (!aviSkipChunk(aviFile, chunkSize)) endOfData = true;
         }
       }
       // "01wb" = audio chunk — skip
       else if (tag[0] == 0x30 && tag[1] == 0x31 && tag[2] == 0x77 && tag[3] == 0x62) {
         unknownChunks = 0;
-        aviFile.seek(aviFile.position() + chunkSize);
+        if (!aviSkipChunk(aviFile, chunkSize)) endOfData = true;
       }
       // Unknown chunk — skip
       else {
@@ -780,7 +841,7 @@ void playVideoOnTFT() {
           Serial.println("[GAL] Too many unknown chunks, aborting playback.");
           endOfData = true;
         } else {
-          aviFile.seek(aviFile.position() + chunkSize);
+          if (!aviSkipChunk(aviFile, chunkSize)) endOfData = true;
         }
       }
       xSemaphoreGive(spiMutex);
@@ -838,9 +899,7 @@ void playVideoOnTFT() {
                 frameNum, videoIdx, skipped, playMs, playMs ? frameNum * 1000.0f / playMs : 0.0f, (int)stopped);
 
   // Stopped or finished: back to the video detail view (Delete lives there)
-  appState = STATE_GALLERY_VIDEO_VIEW;
-  galleryNeedsRedraw = true;
-  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+  leavePlayer();
 }
 
 // ================= SLIDESHOW MODE =================
@@ -865,10 +924,11 @@ void runSlideshow() {
       xSemaphoreGive(spiMutex);
     }
     vTaskDelay(pdMS_TO_TICKS(2000));
-    freeGalleryFiles();
-    appState = STATE_MENU_MAIN;
-    galleryNeedsRedraw = true;
-    if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+    if (appStateTransition(STATE_SLIDESHOW, STATE_MENU_MAIN)) {
+      freeGalleryFiles();
+      galleryNeedsRedraw = true;
+      if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+    }
     return;
   }
 
@@ -902,7 +962,9 @@ void runSlideshow() {
       bool backTap = (ev.type == INPUT_TOUCH_TAP) && UI_BACK_HIT.contains(ev.x, ev.y);
       if (ev.type == INPUT_TOUCH_SWIPE && (ev.x == SWIPE_LEFT || ev.x == SWIPE_RIGHT)) {
         int step = (ev.x == SWIPE_LEFT) ? 1 : -1;
-        galleryIndex = (shownIndex + step + galleryFileCount) % galleryFileCount;
+        const int n = galleryFileCount;   // 0 if the shutter freed the list
+        if (n <= 0) continue;
+        galleryIndex = (shownIndex + step + n) % n;
         paused = false;
         lastAdvance = 0;       // show it now
       } else if (!backTap && (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP)) {
@@ -922,10 +984,11 @@ void runSlideshow() {
         }
       } else if (ev.type == INPUT_ENC_LONG || backTap) {
         Serial.println("[SLIDE] ENC_LONG: exiting slideshow.");
-        freeGalleryFiles();
-        appState = STATE_MENU_MAIN;
-        galleryNeedsRedraw = true;
-        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        if (appStateTransition(STATE_SLIDESHOW, STATE_MENU_MAIN)) {
+          freeGalleryFiles();
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
         return;
       }
     }
@@ -940,7 +1003,15 @@ void runSlideshow() {
                          ((now - lastAdvance) >= (unsigned long)intervalMs);
 
     if (timeToAdvance) {
-      const char *filePath = galleryFiles[galleryIndex];
+      // The shutter's exit to IDLE frees the list from taskInput: work on a copy
+      char filePath[GALLERY_NAME_LEN];
+      const int total = galleryFileCount;
+      // Freed: emergencyExitToIdle() is still re-initialising the camera and sets
+      // IDLE next. Wait for that instead of exiting to the menu in between.
+      if (total <= 0 || !galleryCopyPath(galleryIndex, filePath, sizeof(filePath))) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        continue;
+      }
       uint8_t *jpgBuf = dispBuf[0];
       size_t jpgLen = 0;
 
@@ -982,7 +1053,7 @@ void runSlideshow() {
         tft.fillTriangle(b.x + b.w / 2 - 12, b.y + b.h / 2, b.x + b.w / 2 + 8, b.y + b.h / 2 - 14,
                          b.x + b.w / 2 + 8, b.y + b.h / 2 + 14, TFT_WHITE);
         char hdr[24];
-        snprintf(hdr, sizeof(hdr), "%d / %d", galleryIndex + 1, galleryFileCount);
+        snprintf(hdr, sizeof(hdr), "%d / %d", galleryIndex + 1, total);
         uiFont(&fonts::FreeSans9pt7b);
         tft.setTextDatum(top_right);
         tft.setTextColor(TFT_MAGENTA);
@@ -995,7 +1066,7 @@ void runSlideshow() {
       }
 
       shownIndex = galleryIndex;
-      galleryIndex = (galleryIndex + 1) % galleryFileCount;
+      galleryIndex = (galleryIndex + 1) % total;
       lastAdvance = millis();
     }
 
@@ -1003,13 +1074,12 @@ void runSlideshow() {
   }
 
   Serial.println("[SLIDE] Slideshow ended.");
-  freeGalleryFiles();
 
   // Only redirect to MENU_MAIN if we weren't already sent to a live state
-  // (e.g. shutter long-press → emergencyExitToIdle() → STATE_IDLE → recording).
-  AppState exitState = appState;
-  if (exitState == STATE_SLIDESHOW || exitState == STATE_MENU_MAIN) {
-    appState = STATE_MENU_MAIN;
+  // (e.g. shutter long-press → emergencyExitToIdle() → STATE_IDLE → recording;
+  // that path already freed the list).
+  if (appStateTransition(STATE_SLIDESHOW, STATE_MENU_MAIN) || appState == STATE_MENU_MAIN) {
+    freeGalleryFiles();
     galleryNeedsRedraw = true;
     if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
   }
