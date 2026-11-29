@@ -167,6 +167,6 @@ Pulsador táctil de 6 × 6, altura 4,3–13 según el modelo. Botón imprimible 
 | Qué | Medida |
 |---|---|
 | microSD | 15 × 11 × 1 (en la ranura de la XIAO Sense) |
-| LED | 3 o 5 (sin definir) |
+| RTC DS3231 (módulo ZS-042) | 38 × 22 × 14 (el alto es el portapilas CR2032); datos del vendedor, no medido |
 | Batería Li-ion | Sin definir (ej.: una 503035 mide 5 × 30 × 35) |
 | Insertos M3 de calor | Típicos: diámetro exterior 4,6–5,0, largo 4 / 5,7; agujero 4,0–4,2 |

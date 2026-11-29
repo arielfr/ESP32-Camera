@@ -37,6 +37,7 @@
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
 - [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
+- [ ] **DS3231 y LED flash quitado (punto 11, 2026-11-29):** cablear el módulo y seguir su lista "A verificar en la placa".
 - [ ] Arreglos de la revisión del punto 10 (2026-11-28): ver su lista "A verificar en la placa".
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
@@ -203,7 +204,7 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 ## 7. Otros temas detectados
 - [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. El 2026-11-28 se reescribió con la pantalla nueva, el touch y el cableado en tablas (sección "Wiring").
 - [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
-- [ ] (Mejora) **Mantener la fecha y hora al apagar.** Opciones evaluadas:
+- [x] (Mejora) **Mantener la fecha y hora al apagar** → implementado con un DS3231 (punto 11). Opciones que se evaluaron:
   - **Módulo RTC con pila (DS3231 o PCF8563 + CR2032) por I²C: la solución real.** Mantiene la hora años sin batería; se setea al sincronizar desde el portal. Necesita 2 GPIO (SDA/SCL) y hoy están los 11 ocupados: hay que decidir cuáles liberar (candidato: el LED flash en GPIO 4 + otro). El I²C de la cámara (SCCB) no sale a pines accesibles.
   - Complemento barato: guardar la última hora conocida en NVS y restaurarla al arrancar (no avanza mientras está apagada, pero evita fechas de 1970 / de compilación).
   - Alternativas descartadas por ahora: "apagado" por software con deep sleep (el reloj interno deriva minutos por día y gasta batería); NTP conectándose al WiFi de casa (solo funciona donde haya red conocida).
@@ -296,3 +297,31 @@ La prueba por serie usó una entrada de comandos temporal (shutter, encoder, toq
 - Los videos de 1,2 s o menos no tienen miniatura (se pide el frame 12).
 - `deinitMicrophone()` no está sincronizado con el recorder.
 - Si el stop tarda, quedan frames viejos en `recFrameQueue`.
+
+## 11. RTC DS3231 y fecha/hora desde Settings — ✅ implementado (2026-11-29), compila sin warnings, sin probar en la placa
+Rama `feat/ds3231-rtc`.
+
+**Decisiones (con el usuario):**
+- No quedan GPIO libres. **SDA → GPIO 4** (se quitó el LED flash: no le interesaba) y **SCL → GPIO 5, compartido con el shutter.** Se descartó GPIO 0 (pad del botón BOOT): el usuario no quiere soldar sobre la placa.
+- Por qué el shutter sirve como SCL: un botón solo baja SCL, y sin una condición START (SDA bajando con SCL alto) el DS3231 lo ignora. No se puede compartir con el SPI (los pull-ups de 4,7 kΩ degradan los 40 MHz), con los CS (generan START) ni con el encoder A/B (en cuadratura podrían armar una escritura).
+- El bus se abre solo al arrancar (antes de crear las tareas) y al poner la hora (portal o Settings). `rtcBusActive` hace que `taskInput` ignore el shutter mientras tanto.
+- Sin librería: `Wire` directo (7 registros BCD). Si el flag OSF está en 1 (pila agotada o nunca seteado), la hora se descarta.
+- Módulo previsto: ZS-042 (38 × 22 × 14 mm). A 3,3 V su circuito de carga casi no carga la pila, pero conviene sacar la resistencia `201` (200 Ω) si se usa una CR2032.
+- La batería LiPo (TP4056 + interruptor, sin GPIO) no entra en esta rama.
+
+**Implementado:**
+- `src/rtc.cpp` (nuevo): `rtcInitAtBoot()`, `clockSet()` (reloj del sistema + DS3231), `clockIsValid()`, `clockMakeTime()`.
+- `/api/time` del portal ahora también escribe el DS3231.
+- Settings → **Date & Time** (id 17, en la fila que era Flashlight): muestra la fecha y abre un editor (día / mes / año, hora : minuto) con − / + y OK. Encoder: girar = cambiar, click = siguiente campo, click en Minute = guardar. El shutter vuelve al viewfinder.
+- Se quitó todo el código del LED flash (id 11 retirado; la clave NVS `flash` queda sin uso). El self-timer mantiene su segundo por dígito, sin el parpadeo.
+- README: tabla de pines, cableado del DS3231 y diagrama `images/wiring.svg`.
+
+**A verificar en la placa:**
+- [ ] Sin el módulo: arranca normal, el log dice `[RTC] No DS3231 found…` y Settings → Date & Time avisa "No RTC module found".
+- [ ] Con el módulo nuevo (OSF en 1): log `[RTC] DS3231 found, but its time is not set…`; la fila dice "Not set".
+- [ ] Poner la hora desde Settings (touch y encoder), apagar, esperar un rato, prender: log `[RTC] DS3231 found, clock set to …` con la hora correcta.
+- [ ] Abrir el portal: el log muestra `[WIFI] Clock set from browser` y `[RTC] DS3231 set to …`.
+- [ ] Sacar una foto y verificar `DateTimeOriginal` con `exiftool`.
+- [ ] **Shutter compartido:** foto, grabar (mantener) y salida de emergencia desde menús funcionan igual que antes. Apretar el shutter muchas veces no cambia la hora del RTC.
+- [ ] Prender con el shutter apretado: arranca (puede quedar sin hora en ese arranque, sin colgarse).
+- [ ] Self-timer: la cuenta sigue durando 1 s por dígito.

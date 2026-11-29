@@ -30,10 +30,14 @@
 
 #define SHUTTER_BTN_PIN_2 5
 
-// LED flashlight: GPIO4 was previously used as a software GND for the shutter
-// button (the perfboard had no spare GND pads). The shutter leg has been rewired
-// to board GND, freeing GPIO4 for 2× white LEDs with 100Ω resistors (~6 mA).
-#define LED_FLASHLIGHT_PIN 4
+// DS3231 RTC on I2C. All 11 XIAO pins are taken, so SCL shares the shutter pin:
+// a button only pulls SCL low, and without a START condition (SDA falling while
+// SCL is high) the DS3231 ignores it. The bus is only used at boot and when the
+// clock is set; rtc.cpp hands the pin back to the shutter afterwards and
+// taskInput skips the shutter while rtcBusActive is set. GPIO4 was the LED
+// flashlight, which was removed to free it.
+#define RTC_SDA_PIN       4
+#define RTC_SCL_PIN       SHUTTER_BTN_PIN_2
 
 // TFT pins: see display_config.h
 
@@ -281,6 +285,20 @@ inline UiRect settingsPlusRect(int v)  { UiRect r = settingsRowRect(v); return {
 static constexpr UiRect SET_UP_BTN   = { 404, 60, 72, 124 };
 static constexpr UiRect SET_DOWN_BTN = { 404, 192, 72, 124 };
 
+// Date & Time editor (Settings > Date & Time): day / month / year on the first
+// row, hour : minute on the second, large - / + buttons below. OK (header) saves.
+#define CLOCK_FIELDS 5                         // 0 day, 1 month, 2 year, 3 hour, 4 minute
+inline UiRect clockFieldRect(int f) {
+  static constexpr UiRect r[CLOCK_FIELDS] = {
+    { 24, 66, 120, 72 }, { 160, 66, 120, 72 }, { 296, 66, 160, 72 },
+    { 96, 148, 120, 72 }, { 264, 148, 120, 72 },
+  };
+  return r[f];
+}
+static constexpr int CLOCK_INFO_Y = 236;       // hint line between the fields and the buttons
+static constexpr UiRect CLOCK_MINUS_BTN = { 24, 252, 204, 62 };
+static constexpr UiRect CLOCK_PLUS_BTN  = { 252, 252, 204, 62 };
+
 // Timelapse: Pause / Stop buttons at the bottom
 static constexpr UiRect TL_PAUSE_BTN = { 24, 248, 204, 64 };
 static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
@@ -289,17 +307,19 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_ID_COUNT 17   // setting ids 0..16 (names / values tables)
+#define SETTINGS_ID_COUNT 18   // setting ids 0..17 (names / values tables)
 #define SETTINGS_COUNT  15     // rows shown in Settings
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
 // Effect (5) and Self Timer (13) are not listed: they moved to the viewfinder's
 // bottom bar (FX / TIMER). Their ids and NVS keys are unchanged.
+// Id 11 (Flashlight) is retired: the LED was removed to free GPIO4 for the RTC.
 #define SET_ID_PHOTO_Q   8
 #define SET_ID_TOUCH_CAL 16
+#define SET_ID_CLOCK     17    // Date & Time: opens the clock editor
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, 11, 12, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, SET_ID_CLOCK, 12, 14, 15, SET_ID_TOUCH_CAL
 };
 // Self-timer choices (seconds, 0 = off), cycled by the viewfinder TIMER button
 static constexpr int SELFTIMER_STEPS[] = { 0, 3, 5, 10 };
@@ -374,7 +394,6 @@ struct CameraSettings {
   int jpeg_quality;        // photos (HD + timelapse): one of PHOTO_QUALITY_LEVELS (default 4 = Best)
   int timelapse_interval;  // seconds between captures (default: 10)
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
-  int flashlight_on;       // 0=off, 1=on (default: 0) — GPIO4 LED output
   int selftimer_seconds;   // 0=off, 3, 5, or 10 seconds (default: 0)
   int slideshow_interval;  // seconds per slide: 3, 5, or 10 (default: 5)
 };
@@ -587,6 +606,23 @@ void saveCameraSettings();
 void applySettings(sensor_t *s, bool withEffect = true);
 void drawSettingsMenu();
 void drawMenuMain();
+// Settings > Date & Time editor. Blocking, called from taskInput (like the touch
+// calibration). Returns true if the shutter was pressed and it exited to IDLE.
+bool runClockEditor();
+
+// ================= RTC — rtc.cpp (DS3231 on I2C, SCL shared with the shutter) =================
+extern std::atomic<bool> rtcBusActive;   // I2C in use: taskInput ignores the shutter pin
+// Once in setup(), before the tasks start: detects the DS3231 and, if it holds a
+// valid time, sets the system clock from it.
+void rtcInitAtBoot();
+bool rtcPresent();
+// Sets the system clock (wall-clock time as epoch seconds, TZ stays UTC) and, if
+// the DS3231 is present, writes it there too. Returns false if the RTC write failed.
+bool clockSet(time_t t);
+// The system clock holds a real date (it was set from the RTC, the portal or Settings)
+bool clockIsValid();
+// Wall-clock date and time (month 1..12) to epoch seconds, TZ-independent
+time_t clockMakeTime(int year, int month, int day, int hour, int minute, int second = 0);
 
 // ================= FUNCTION PROTOTYPES — exif_writer.cpp =================
 void buildExifBlock();
