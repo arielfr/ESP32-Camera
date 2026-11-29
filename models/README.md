@@ -59,19 +59,20 @@ Parámetros por defecto:
 
 Dos piezas, una delante de la otra:
 
-- **Frente** (`part="front"`): caja abierta con el mismo contorno y pared que el marco (placa de 2,0, profundidad total 25), con un hueco redondo de Ø26,6 para el lente y dos esquinas en L que ubican el extremo de abajo de la XIAO (el del conector de la cámara).
+- **Frente** (`part="front"`): caja abierta con el mismo contorno y pared que el marco (placa de 2,0, profundidad total 25), con un hueco redondo de Ø26,6 para el lente y dos esquinas en L con gancho que sujetan el extremo de abajo de la XIAO (el del conector de la cámara).
 - **Soporte del lente** (`part="mount"`): entra por atrás en el hueco.
   - **Redondel:** Ø26, sobresale 1,0 del frente, con 4 surcos concéntricos en V y el borde biselado (estilo Kodak Charmera). El lente queda hundido 1,34 adentro del agujero central.
   - **Reborde:** detrás del frente, un reborde cónico a 45° (2 de alto) apoya en el borde del hueco y lo centra.
   - **Bolsillo:** en la cara de atrás, un bolsillo de tres paredes ubica el módulo de la cámara, cuyo cuerpo cuadrado apoya contra el soporte. Está abierto abajo, por donde sale el flex. Solo el barril redondo del lente pasa por el agujero.
+  - **Clips:** dos paredes con gancho en la cara de atrás, a los costados de la placa, del lado de la cámara (10 de largo). El frente no tiene lugar ahí por el reborde del soporte.
+  - **Traba:** una aleta arriba del reborde entra entre dos postes en la cara de atrás del frente (0,2 de juego por lado), así el soporte entra en una sola posición y el bolsillo queda alineado con la XIAO. No se ve desde afuera.
   - **Fijación:** se pega o lo sostiene la caja cerrada.
   - **Color:** se puede imprimir en otro color (negro, como la foto de referencia).
 - La XIAO va paralela al frente, con el lado de la cámara hacia adelante y **parada** (lado largo vertical, extremo del USB-C arriba). El módulo de la cámara está apoyado sobre el USB-C, así que el lente queda a 3,53 del borde de ese extremo, no en el centro de la placa. No hay nada en las esquinas del extremo del USB-C: ahí están los botones BOOT y RESET y el módulo sobresale del borde; ese extremo lo ubica el bolsillo del soporte.
-- **Impresión:** las dos piezas se imprimen boca abajo y sin soportes. El soporte va con el redondel sobre la cama: todas sus caras son planas o a 45° (surcos, bisel del agujero, reborde) y el bolsillo queda arriba.
+- **Sujeción de la XIAO:** se empuja desde atrás y queda enganchada por cuatro ganchos que pasan 0,6 sobre la cara trasera de la placa principal: dos en los brazos laterales de las esquinas del frente y dos en los clips del soporte. Queda apretada entre el módulo de la cámara, que apoya en el soporte, y los ganchos (0,2 de juego). Las esquinas no tienen gancho en el borde de abajo porque ahí la placa de expansión sobresale 0,8 de la principal.
+- **Impresión:** las dos piezas se imprimen boca abajo y sin soportes. El soporte va con el redondel sobre la cama: todas sus caras son planas o a 45° (surcos, bisel del agujero, reborde, la cara de abajo de la aleta) y el bolsillo y los clips quedan arriba. Los ganchos tienen la rampa arriba y abajo un voladizo plano de 0,6.
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
 - **Pendiente:**
-  - Sujetar la XIAO en profundidad. Hoy solo está ubicada de costado: el módulo apoya en el soporte y la placa cuelga del flex.
-  - Trabar el giro del soporte en el hueco.
   - Acceso al USB-C.
   - Unión con el marco (tornillos o guías).
   - Salida de los cables a la pantalla.
@@ -91,13 +92,18 @@ Parámetros por defecto:
 | `plate_t` | 2,0 | |
 | `fit` | 0,3 | |
 | `lens_pos` | centro del frente | Visto desde el frente |
-| `corner_t` / `corner_arm` | 1,6 / 4,0 | Esquinas en L del extremo de abajo |
+| `corner_t` / `corner_arm` / `corner_side` | 1,6 / 4,0 / 5,0 | Esquinas en L del extremo de abajo: grosor, brazo sobre el borde de abajo, brazo lateral (lleva el gancho; más largo choca con el reborde del soporte) |
+| `clip_barb` / `clip_ramp` / `clip_zfit` | 0,6 / 0,9 / 0,2 | Ganchos: cuánto pasan sobre la placa, alto de la rampa, juego con la cara trasera |
+| `clip_t` / `clip_v` / `barb_from` | 1,2 / −10…0 / 1,5 | Clips del soporte: grosor y tramo a lo largo del borde (desde el centro del lente); dónde empieza el gancho en las esquinas |
 | `ring_d` / `ring_proud` (redondel: diámetro / cuánto sobresale) | 26,0 / 1,0 | El hueco del frente es `ring_d` + 0,6 |
 | `ring_chamfer` | 0,6 | Bisel del borde del redondel |
 | `collar` | 2,0 | Reborde cónico a 45° detrás del frente |
 | `grooves` / `groove_d` | 4 / 0,4 | Surcos concéntricos en V |
 | `bore_d` / `bore_chamfer` | 7,0 / 1,0 | Agujero del frente del redondel (deja pasar el barril sobre su base) y su bisel |
 | `pocket_t` / `pocket_h` | 1,2 / 2,5 | Paredes del bolsillo del módulo |
+| `key_w` / `key_len` | 3,0 / 4,5 | Aleta de la traba: ancho y largo desde el borde del hueco |
+| `key_post` / `key_post_h` | 2,0 × 2,5 / 4,5 | Postes de la traba en el frente |
+| `key_fit` | 0,2 | Juego entre la aleta y cada poste |
 
 ## Componentes
 

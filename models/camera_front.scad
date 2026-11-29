@@ -58,7 +58,23 @@ plate_t      = 2.0;   // front plate thickness
 fit          = 0.3;   // clearance around the board, the module, the lens and the ring
 lens_pos     = case_outer / 2;  // lens centre seen from the front (default: centred)
 corner_t     = 1.6;   // L wall thickness
-corner_arm   = 4.0;   // L arm length along each board edge
+corner_arm   = 4.0;   // L arm length along the bottom edge
+// L arm length up the long edges (carries the clip barb). Longer arms run
+// into the lens mount's collar (asserted below).
+corner_side  = 5.0;
+
+/* ---------------- Board clips ---------------- */
+// The board is held in depth by barbs that snap over the main board's back
+// face: on the side arms of the two L corners (bottom end) and on two clip
+// walls on the back of the lens mount (camera end; the front has no room
+// there because of the mount's collar). The board ends up clamped between
+// the camera module, which bears on the mount, and the barbs.
+clip_barb    = 0.6;   // how far a barb reaches over the board's back face
+clip_ramp    = 0.9;   // barb lead-in height (45-degree-ish ramp on top)
+clip_zfit    = 0.2;   // play between the board's back face and the barbs
+clip_t       = 1.2;   // mount clip wall thickness (thin so it flexes)
+clip_v       = [-10.0, 0.0];  // mount clip span along the long edge, from the lens centre
+barb_from    = 1.5;   // corner barbs start this far up the side arm
 
 /* ---------------- Lens mount ---------------- */
 ring_d       = 26.0;  // ring outer diameter (the front hole is this + 2 * fit)
@@ -71,6 +87,17 @@ bore_d       = 7.0;   // front bore (clears the barrel above its base ring)
 bore_chamfer = 1.0;   // 45-degree chamfer where the bore meets the face
 pocket_t     = 1.2;   // module pocket wall thickness
 pocket_h     = 2.5;   // module pocket wall height (body + part of its board)
+
+/* ---------------- Rotation key ---------------- */
+// A fin on top of the mount's collar drops between two posts on the back of
+// the front plate, so the mount (and the camera pocket) only fits one way.
+// Hidden behind the plate; the fin's underside is at 45 degrees so the mount
+// still prints ring down without supports.
+key_w        = 3.0;          // fin width
+key_len      = 4.5;          // fin radial length from the hole edge
+key_fit      = 0.2;          // clearance between the fin and each post
+key_post     = [2.0, 2.5];   // post size: across x radial
+key_post_h   = 4.5;          // post height above the plate back
 
 $fn = 96;
 
@@ -94,7 +121,30 @@ board_back_z = mount_z - ring_proud + stack_h;
 mod_env   = [max(module_body[0], module_pcb[0]), max(module_body[1], module_pcb[1])]
             + [2 * fit, 2 * fit];
 
+// Key: the fin starts at the hole edge; the posts start just outside the
+// collar, so they never touch it.
+key_r0   = ring_r + fit;
+key_r1   = key_r0 + key_len;
+key_top  = plug_h + key_len;            // fin top (its underside rises at 45 degrees)
+post_r0  = key_r0 + collar + 0.7;
+post_x   = key_w / 2 + key_fit + key_post[0] / 2;  // post centre off the axis
+
+// The mount clip walls have to stand on the mount's back disk.
+mount_back_r = ring_r + fit + collar;
+clip_corner_r = max([for (x = [board_rel[0] - fit - clip_t, board_rel[0] + board[0] + fit + clip_t],
+                          y = clip_v) norm([x, y])]);
+
 assert(lens_tip > 0.3, "the lens would stand out of the ring");
+// The tops of the L corners' side arms have to clear the mount's collar.
+corner_top_r = min([for (x = [board_rel[0] - fit, board_rel[0] + board[0] + fit])
+                        norm([x, board_rel[1] - fit + corner_side])]);
+
+assert(clip_corner_r < mount_back_r, "mount clips stick out of the mount's back disk");
+assert(corner_top_r > mount_back_r + fit, "L corner side arms run into the lens mount's collar");
+assert(clip_v[1] < board[1] - lens_off[1] - 0.5, "mount clips run past the board's USB-C end");
+assert(key_r1 > post_r0 + 1, "key fin too short to reach between the posts");
+assert(plug_h + key_post_h > plug_h + (post_r0 - key_r0) + 0.5,
+       "key posts too short to catch the fin");
 assert(bore_r > barrel[1][0] / 2 + 0.15, "bore_d too small for the lens barrel");
 assert(step_z > bore_chamfer + 0.4, "bore chamfer runs into the base ring bore");
 assert(board_back_z < depth, "depth too small for the XIAO stack");
@@ -108,14 +158,24 @@ module shell() {
     }
 }
 
-// L corner for the (-,-) corner of the board outline, from the plate to the
-// board's back face.
+// Snap barb along +Y on a wall whose inner face is at x = 0 (board at x > 0):
+// flat catching face at z = 0 facing the plate, ramp up to the wall top.
+module barb(len) {
+    translate([0, len, 0]) rotate([90, 0, 0]) linear_extrude(len)
+        polygon([[-0.01, 0], [clip_barb, 0], [-0.01, clip_ramp]]);
+}
+
+// L corner for the (-,-) corner of the board outline, from the plate to just
+// past the board's back face, with a barb on the side arm. The bottom arm has
+// none: there the expansion board overhangs the main board by 0.8.
 module corner() {
-    h = board_back_z - plate_t;
+    catch_z = board_back_z + clip_zfit;
+    h = catch_z + clip_ramp - plate_t;
     translate([0, 0, plate_t - 0.01]) {
         translate([-corner_t, -corner_t, 0]) cube([corner_arm + corner_t, corner_t, h]);
-        translate([-corner_t, -corner_t, 0]) cube([corner_t, corner_arm + corner_t, h]);
+        translate([-corner_t, -corner_t, 0]) cube([corner_t, corner_side + corner_t, h]);
     }
+    translate([0, barb_from, catch_z]) barb(corner_side - barb_from);
 }
 
 // Only the bottom end: at the USB-C end the module overhangs the board and
@@ -129,9 +189,16 @@ module board_corners() {
     }
 }
 
+// Two posts on the plate back, above the hole, either side of the mount's fin.
+module key_posts() {
+    for (s = [-1, 1])
+        translate([lens_c[0] + s * post_x - key_post[0] / 2, lens_c[1] + post_r0, plate_t - 0.01])
+            cube([key_post[0], key_post[1], key_post_h + 0.01]);
+}
+
 module front() {
     difference() {
-        union() { shell(); board_corners(); }
+        union() { shell(); board_corners(); key_posts(); }
         translate([lens_c[0], lens_c[1], -0.01]) cylinder(r = ring_r + fit, h = plate_t + 0.02);
     }
 }
@@ -167,9 +234,35 @@ module module_pocket() {
     }
 }
 
+// Key fin on top of the mount (towards +Y, the USB-C end). Its profile in
+// the radial plane: underside along the collar's 45-degree line, flat top;
+// the inner end is buried in the collar.
+module key_fin() {
+    rotate([90, 0, 90]) linear_extrude(key_w, center = true)
+        polygon([[key_r0, plug_h], [key_r1, key_top], [ring_r - 1, key_top], [ring_r - 1, plug_h + 1]]);
+}
+
+// Two clip walls on the back of the mount, along the board's long edges near
+// the camera end, with barbs over the main board's back face.
+module mount_clips() {
+    catch_z = mount_z + stack_h + clip_zfit;
+    h = catch_z + clip_ramp - mount_z;
+    len = clip_v[1] - clip_v[0];
+    xl = board_rel[0] - fit;                // left board edge (with play)
+    xr = board_rel[0] + board[0] + fit;     // right board edge
+    translate([0, clip_v[0], 0]) {
+        translate([xl - clip_t, 0, mount_z - 0.01]) cube([clip_t, len, h + 0.01]);
+        translate([xl, 0, catch_z]) barb(len);
+        translate([xr, 0, mount_z - 0.01]) cube([clip_t, len, h + 0.01]);
+        translate([xr, 0, catch_z]) mirror([1, 0, 0]) barb(len);
+    }
+}
+
 module mount() {
     rotate_extrude($fn = 180) polygon(ring_profile());
     module_pocket();
+    key_fin();
+    mount_clips();
 }
 
 /* ---------------- Output ---------------- */
