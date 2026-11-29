@@ -18,6 +18,7 @@ void loadCameraSettings() {
   camSettings.rec_max_seconds    = p.getInt("reclim", 0);
   camSettings.selftimer_seconds  = p.getInt("stimer", 0);
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
+  camSettings.date_format        = constrain(p.getInt("datefmt", 0), 0, 1);
   const bool vflipMigrated = p.getBool("vflipmig", false);
   const bool fxMigrated = p.getBool("fxmig", false);
   p.end();
@@ -74,6 +75,7 @@ void saveCameraSettings() {
   p.putInt("reclim", camSettings.rec_max_seconds);
   p.putInt("stimer", camSettings.selftimer_seconds);
   p.putInt("slidiv", camSettings.slideshow_interval);
+  p.putInt("datefmt", camSettings.date_format);
   p.end();
   Serial.println("[NVS] Camera settings saved.");
 }
@@ -147,7 +149,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     camSettings.timelapse_interval, camSettings.rec_max_seconds,
     0 /* 11: retired Flashlight */, resetCounterConfirm,
     camSettings.selftimer_seconds, camSettings.slideshow_interval,
-    resetCounterConfirm, 0, 0
+    resetCounterConfirm, 0, 0, camSettings.date_format
   };
   const int v = vals[i];
   if (i == 12) {                    // Reset counters — action row
@@ -157,6 +159,8 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     snprintf(valBuf, n, "%s", editing ? (v ? "YES" : "No") : "Defaults");
   } else if (i == 16) {             // Touch calibration — runs on click
     snprintf(valBuf, n, "Run");
+  } else if (i == SET_ID_DATE_FMT) {   // short labels: they fit between the - / + buttons
+    snprintf(valBuf, n, "%s", v ? "DD MM" : "MM DD");
   } else if (i == SET_ID_CLOCK) {   // Date & Time — opens the editor on click
     if (clockIsValid()) {
       time_t now = time(nullptr);
@@ -197,7 +201,7 @@ void drawSettingsMenu() {
     "Brightness", "Contrast", "Saturation", "AE Level",
     "White Balance", "Effect", "H Mirror", "V Flip", "Photo Quality",
     "TL Interval", "Rec Limit", "(retired)", "Reset Counter",
-    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib", "Date & Time"
+    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib", "Date & Time", "Date Format"
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {

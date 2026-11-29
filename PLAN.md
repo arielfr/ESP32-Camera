@@ -325,3 +325,18 @@ Rama `feat/ds3231-rtc`.
 - [ ] **Shutter compartido:** foto, grabar (mantener) y salida de emergencia desde menús funcionan igual que antes. Apretar el shutter muchas veces no cambia la hora del RTC.
 - [ ] Prender con el shutter apretado: arranca (puede quedar sin hora en ese arranque, sin colgarse).
 - [ ] Self-timer: la cuenta sigue durando 1 s por dígito.
+
+## 12. Fecha estampada en la foto — ✅ implementado (2026-11-29), compila sin warnings, sin probar en la placa
+Pedido del usuario: la fecha "pegada" como en las fotos de rollo (ejemplo: `8 22 '94` naranja).
+- **Decisiones:** abajo a la derecha; formato mes, día y año corto (`11 29 '26`, sin ceros a la izquierda); botón **DATE** en la barra del viewfinder (GRID / TMR / DATE / FX, zonas de toque de ≥ 60 px), NVS `cam`/`dstamp`. Sin hora válida no se estampa (el preview muestra `-- -- '--`). El timelapse no se estampa (3–5 s por foto no entran en intervalos de 5 s).
+- **Costo:** la foto se decodifica, se le dibuja la fecha y se recomprime (el mismo camino que los efectos por software, `swEffectPhoto`): ~3–5 s más y un archivo más grande. Con un efecto por software se hace en la misma pasada.
+- **Settings → Date Format** (id 18, NVS `datefmt`, debajo de Date & Time): **MM DD** (por defecto) o **DD MM**. El año siempre va al final. `SETTINGS_COUNT` pasó a 16.
+- `src/date_stamp.cpp` (nuevo): dígitos de 7 segmentos, inclinados 18 %, núcleo naranja claro y dos capas de halo; el tamaño se escala con el ancho (preview 320 px, foto 1280 px). Se verificó el dibujo con una simulación en la PC.
+
+**A verificar en la placa:**
+- [ ] DATE prende y apaga, se recuerda tras reiniciar y los 4 botones de la barra responden bien al dedo.
+- [ ] Preview: la fecha se ve abajo a la derecha; sin hora, `-- -- '--`.
+- [ ] Foto con DATE: la fecha queda en el mismo lugar que en el preview; tiempo de guardado y tamaño (log `[FX] Photo …`). Que abra en la galería, el portal y el slideshow.
+- [ ] Foto con DATE + un efecto por software (por ejemplo Old): la fecha queda naranja, sin el efecto encima.
+- [ ] Settings → Date Format: cambiar a DD MM y ver que el preview y la foto pasan a `29 11 '26`; que se recuerde tras reiniciar.
+- [ ] Con un JPEG que no entra en 512 KB se recomprime a calidad 60 (log), y la foto se guarda igual.

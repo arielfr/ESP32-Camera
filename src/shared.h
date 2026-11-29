@@ -218,18 +218,21 @@ struct UiRect {
   bool contains(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
 // Bands above and below the preview (VF_IMG_Y = 40 px each). Top-left: photos
-// left on the card. Bottom: GRID, TIMER (self-timer) and FX (effect name) buttons
-// (idle only; while recording the bottom band shows the elapsed time).
+// left on the card. Bottom: GRID, TIMER (self-timer), DATE (date stamp) and FX
+// (effect name) buttons (idle only; while recording the bottom band shows the
+// elapsed time).
 #define VF_BOT_BAND_Y   (VF_IMG_Y + UI_H)            // 280
-static constexpr UiRect VF_GRID_BTN  = { 4,   VF_BOT_BAND_Y + 3, 70,  34 };
-static constexpr UiRect VF_TIMER_BTN = { 80,  VF_BOT_BAND_Y + 3, 92,  34 };
-static constexpr UiRect VF_FX_BTN    = { 178, VF_BOT_BAND_Y + 3, 138, 34 };   // "Light Leak" = 120 px
+static constexpr UiRect VF_GRID_BTN  = { 4,   VF_BOT_BAND_Y + 3, 56,  34 };
+static constexpr UiRect VF_TIMER_BTN = { 64,  VF_BOT_BAND_Y + 3, 56,  34 };
+static constexpr UiRect VF_DATE_BTN  = { 124, VF_BOT_BAND_Y + 3, 58,  34 };
+static constexpr UiRect VF_FX_BTN    = { 186, VF_BOT_BAND_Y + 3, 130, 34 };   // "Light Leak" = 120 px
 // The band is only 40 px tall, so the tap zones reach 24 px up into the preview
-// (which ignores taps): 64 px tall, each at least 77 px wide.
+// (which ignores taps): 64 px tall, each at least 61 px wide.
 static constexpr int VF_BAR_HIT_Y = VF_BOT_BAND_Y - 24, VF_BAR_HIT_H = SCREEN_H - VF_BOT_BAND_Y + 24;
-static constexpr UiRect VF_GRID_HIT  = { 0,   VF_BAR_HIT_Y, 77,        VF_BAR_HIT_H };
-static constexpr UiRect VF_TIMER_HIT = { 77,  VF_BAR_HIT_Y, 98,        VF_BAR_HIT_H };
-static constexpr UiRect VF_FX_HIT    = { 175, VF_BAR_HIT_Y, UI_W - 175, VF_BAR_HIT_H };
+static constexpr UiRect VF_GRID_HIT  = { 0,   VF_BAR_HIT_Y, 62,        VF_BAR_HIT_H };
+static constexpr UiRect VF_TIMER_HIT = { 62,  VF_BAR_HIT_Y, 60,        VF_BAR_HIT_H };
+static constexpr UiRect VF_DATE_HIT  = { 122, VF_BAR_HIT_Y, 62,        VF_BAR_HIT_H };
+static constexpr UiRect VF_FX_HIT    = { 184, VF_BAR_HIT_Y, UI_W - 184, VF_BAR_HIT_H };
 
 #define UI_HEADER_H     56                                 // title bar with back button
 static constexpr UiRect UI_BACK_BTN = { 6, 4, 84, 48 };    // drawn back button
@@ -307,8 +310,8 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_ID_COUNT 18   // setting ids 0..17 (names / values tables)
-#define SETTINGS_COUNT  15     // rows shown in Settings
+#define SETTINGS_ID_COUNT 19   // setting ids 0..18 (names / values tables)
+#define SETTINGS_COUNT  16     // rows shown in Settings
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
@@ -318,8 +321,9 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define SET_ID_PHOTO_Q   8
 #define SET_ID_TOUCH_CAL 16
 #define SET_ID_CLOCK     17    // Date & Time: opens the clock editor
+#define SET_ID_DATE_FMT  18    // date stamp order: MM DD 'YY or DD MM 'YY
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, SET_ID_CLOCK, 12, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, SET_ID_CLOCK, SET_ID_DATE_FMT, 12, 14, 15, SET_ID_TOUCH_CAL
 };
 // Self-timer choices (seconds, 0 = off), cycled by the viewfinder TIMER button
 static constexpr int SELFTIMER_STEPS[] = { 0, 3, 5, 10 };
@@ -396,6 +400,7 @@ struct CameraSettings {
   int rec_max_seconds;     // 0=unlimited, >0=auto-stop after N seconds (default: 0)
   int selftimer_seconds;   // 0=off, 3, 5, or 10 seconds (default: 0)
   int slideshow_interval;  // seconds per slide: 3, 5, or 10 (default: 5)
+  int date_format;         // date stamp: 0 = MM DD 'YY (default), 1 = DD MM 'YY
 };
 
 typedef struct { int idx; size_t len; } RecFrame;
@@ -493,6 +498,7 @@ void sdRequestCheck();   // ask taskSDMonitor to try mounting the card now
 void vfToggleGrid();          // rule-of-thirds overlay on / off (saved in NVS)
 void vfCycleEffect(int dir);  // next (+1) / previous (-1) image effect (saved)
 void vfCycleTimer();          // self-timer Off -> 3 -> 5 -> 10 s (saved)
+void vfToggleDateStamp();     // date stamp on photos on / off (saved in NVS)
 
 // ================= FUNCTION PROTOTYPES — avi_writer.cpp =================
 void startAVI(File &file, int fps, int width, int height);
@@ -560,8 +566,18 @@ void swEffectBenchmark(uint16_t *buf);   // DEBUG_PERF, at boot: times each effe
 void swEffectInit();                     // once at boot (allocateBuffers): photo buffers
 // Applies software effect `flags` to an HD photo JPEG: decode, effect, encode.
 // On success *out points to the new JPEG (valid until the next call). No SPI.
+// `stamp` (may be nullptr): date text burned into the corner (dateStampDraw).
 bool swEffectPhoto(const uint8_t *jpg, size_t len, uint8_t flags, int sensorQuality,
-                   const uint8_t **out, size_t *outLen);
+                   const char *stamp, const uint8_t **out, size_t *outLen);
+
+// ================= DATE STAMP — date_stamp.cpp =================
+// Film-camera style date ("11 29 '26" or "29 11 '26", Settings > Date Format: orange 7-segment digits with a glow) in the
+// bottom-right corner of a big-endian RGB565 image. Size scales with the width, so
+// the preview (320 px) and the HD photo (1280 px) look the same. Digits, ' and -.
+extern std::atomic<bool> dateStampOn;          // NVS cam/dstamp, VF bar DATE button
+void dateStampDraw(uint16_t *px, int w, int h, const char *text);
+// Text for the current time; false if the clock is not set (then `out` = "-- -- '--").
+bool dateStampText(char *out, size_t n);
 
 // ================= TOUCH — touch_input.cpp =================
 // Touch is translated into the same InputEvents the encoder produces, so every

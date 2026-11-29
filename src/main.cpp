@@ -26,7 +26,7 @@ volatile AppState appState = STATE_IDLE;
 EventGroupHandle_t appEvents;
 QueueHandle_t inputEventQueue = NULL;
 SDStatus globalSDState = {false, false, "NO CARD"};
-CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 5 };
+CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 5, 0 };
 camera_config_t config;
 int pictureNumber = 0;
 TaskHandle_t sdMonitorHandle = NULL;
@@ -184,6 +184,7 @@ void setup() {
     Preferences p;
     p.begin("cam", true);
     vfGridOn = p.getBool("vfgrid", false);
+    dateStampOn = p.getBool("dstamp", false);
     p.end();
   }
 
@@ -355,6 +356,7 @@ static void drawVfBottomBar() {
   if (camSettings.selftimer_seconds > 0) snprintf(tmr, sizeof(tmr), "%ds", camSettings.selftimer_seconds);
   else                                   snprintf(tmr, sizeof(tmr), "TMR");
   button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0);
+  button(VF_DATE_BTN, "DATE", dateStampOn);
   const int fxi = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
   button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE);
   tft.setTextDatum(top_left);
@@ -421,6 +423,16 @@ void vfToggleGrid() {
   Preferences p;
   p.begin("cam", false);
   p.putBool("vfgrid", vfGridOn);
+  p.end();
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+void vfToggleDateStamp() {
+  dateStampOn = !dateStampOn;
+  Preferences p;
+  p.begin("cam", false);
+  p.putBool("dstamp", dateStampOn);
   p.end();
   vfBarDirty = true;
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -1121,6 +1133,7 @@ static void handleNavEvent(const InputEvent &ev) {
           case 10: val = &camSettings.rec_max_seconds;  break;
           case 13: val = &camSettings.selftimer_seconds; break;
           case 14: val = &camSettings.slideshow_interval; break;
+          case SET_ID_DATE_FMT: val = &camSettings.date_format; lo = 0; hi = 1; break;
         }
         if (val) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
@@ -1929,6 +1942,13 @@ static void taskDisplay(void *pvParameters) {
             px[(2 * UI_H / 3) * UI_W + x] = 0xFFFF;
           }
         }
+        if (dateStampOn) {
+          // Same stamp the photo gets ("-- -- '--" while the clock is not set,
+          // and then the photo gets none). Drawn into the frame: no flicker.
+          char stamp[16];
+          dateStampText(stamp, sizeof(stamp));
+          dateStampDraw((uint16_t *)dispBuf[rs], UI_W, UI_H, stamp);
+        }
         const uint32_t tPush0 = micros();
         tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
         if (DEBUG_PERF) { perfPushUs += micros() - tPush0; perfPushN++; }
@@ -2091,17 +2111,23 @@ static void savePhotoHighRes() {
     bool writeErr = false;
     bool sdLost = false;
 
-    // Software effect (Vignette, Grain, Pixel...): the sensor JPEG is decoded,
-    // processed and encoded again before saving. Falls back to the plain photo.
+    // Software effect (Vignette, Grain, Pixel...) and/or date stamp: the sensor
+    // JPEG is decoded, processed and encoded again before saving (~3-5 s more).
+    // Falls back to the plain photo.
     const uint8_t *jpg = fb->buf;
     size_t jpgLen = fb->len;
     const int fxIdx = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
     const uint8_t swfx = FX_SOFTWARE[fxIdx];
-    Serial.printf("[FX] Photo effect: %s (%d)%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "");
-    if (swfx) {
+    char stampBuf[16];
+    // No stamp without a real date: a 1970 or build date would look like a real one
+    const char *stamp = (dateStampOn && dateStampText(stampBuf, sizeof(stampBuf))) ? stampBuf : nullptr;
+    Serial.printf("[FX] Photo effect: %s (%d)%s%s%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "",
+                  stamp ? ", date stamp " : (dateStampOn ? ", no date stamp (clock not set)" : ""),
+                  stamp ? stamp : "");
+    if (swfx || stamp) {
       const uint8_t *fxJpg = nullptr;
       size_t fxLen = 0;
-      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, &fxJpg, &fxLen)) {
+      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, stamp, &fxJpg, &fxLen)) {
         jpg = fxJpg;
         jpgLen = fxLen;
       }
