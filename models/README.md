@@ -58,27 +58,32 @@ Parámetros por defecto:
 ### Frente de la cámara (`camera_front`)
 
 - Caja abierta con el mismo contorno y pared que el marco: placa frontal de 2,0 y pared hasta una profundidad total de 25.
-- La XIAO va paralela a la placa frontal, con la placa de expansión (lado de la cámara) hacia adelante. Cuatro esquinas en L la ubican y cuatro apoyos fijan su distancia a la placa, de modo que solo el lente pasa por el agujero redondo y su punta queda 0,5 detrás del frente.
+- La XIAO va paralela a la placa frontal, con el lado de la cámara hacia adelante y **parada** (lado largo vertical, extremo del USB-C arriba). El módulo de la cámara está apoyado sobre el USB-C, así que el lente queda a 3,53 del borde de ese extremo, no en el centro de la placa.
+- El cuerpo cuadrado del módulo apoya contra la cara trasera de la placa frontal, ubicado por un bolsillo de tres paredes (abierto abajo, por donde sale el flex). Solo el barril redondo del lente pasa por el agujero; su punta sobresale 1,66 del frente, dentro del aro del lente.
+- Dos esquinas en L ubican el extremo de abajo de la placa (el del conector de la cámara). No hay esquinas ni apoyos en el extremo del USB-C: ahí están los botones BOOT y RESET y el módulo sobresale del borde; ese extremo lo ubica el bolsillo del módulo.
 - Agujero = diámetro del lente + 0,3 por lado. Alrededor, un asiento de 0,8 de profundidad (Ø34,6) para el aro del lente.
 - **Aro del lente** (pieza aparte, estilo cámara de rollo): aro exterior moleteado con el borde biselado y un cono negro de 7 escalones concéntricos que baja hasta el agujero de la cámara. Sobresale 7 del frente. Va aparte porque sobresale (así el frente se sigue imprimiendo boca abajo) y para poder imprimirlo en otro color. Se imprime con la cara trasera sobre la cama, sin soportes, y se pega en el asiento. El cono abre a ~58° del eje; la OV2640 ve ~33° (66° de campo), y el `.scad` no compila si el cono baja de 40°, para no oscurecer las esquinas de la imagen.
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
 - Se imprime boca abajo, sin soportes.
-- Pendiente: sujetar la XIAO (hoy entra a presión; sin traba), acceso al USB-C, unión con el marco (tornillos o guías) y salida de los cables a la pantalla.
+- Pendiente: sujetar la XIAO en profundidad (hoy solo está ubicada de costado; el módulo cuelga del flex y apoya en el USB-C), acceso al USB-C, unión con el marco (tornillos o guías) y salida de los cables a la pantalla.
 
 Parámetros por defecto:
 
 | Parámetro | Valor | Nota |
 |---|---|---|
-| `board` | 21,0 × 17,8 | Medida publicada por Seeed |
-| `lens_d` (diámetro del lente) | 8,0 | **Supuesto: medir** |
-| `lens_off` (centro del lente desde la esquina de la placa) | 10,5 × 8,9 | **Supuesto (centrado): medir** |
-| `lens_h` (punta del lente sobre la cara de la placa de expansión) | 4,0 | **Supuesto: medir**. Define la altura de los apoyos (`lens_h + lens_recess − plate_t`) |
-| `depth` (profundidad total) | 25,0 | Atrás tiene que entrar la XIAO (~15) y el header de la pantalla (8,38 detrás de su PCB) más los cables |
+| `board` (ancho × alto) | 17,78 × 21,755 | Contorno de las dos placas (la de expansión sobresale 0,8 del lado opuesto al USB-C); parada, USB-C arriba |
+| `lens_off` (centro del lente desde la esquina de abajo a la izquierda, visto del lado de la cámara) | 8,251 × 18,223 | Modelo 3D de Seeed |
+| `lens_d` (diámetro del barril en su base) | 7,85 | Modelo 3D de Seeed. Agujero: 8,45 |
+| `barrel_h` (alto del barril sobre el cuerpo del módulo) | 3,66 | Modelo 3D de Seeed |
+| `module_body` / `body_h` | 8,0 × 8,0 / 2,10 | Cuerpo cuadrado del módulo, centrado en el lente |
+| `module_pcb` | 12,0 × 8,0 | Placa del módulo debajo del cuerpo (más ancha a los costados) |
+| `stack_h` (cara del módulo a la cara trasera de la placa principal) | 10,30 | Modelo 3D de Seeed. Las esquinas en L llegan hasta ahí |
+| `depth` (profundidad total) | 25,0 | Atrás tiene que entrar la XIAO y el header de la pantalla (8,38 detrás de su PCB) más los cables |
 | `plate_t` | 2,0 | |
 | `fit` | 0,3 | |
-| `lens_recess` | 0,5 | |
 | `lens_pos` | centro del frente | Visto desde el frente |
-| `corner_t` / `corner_arm` / `corner_extra` / `ledge` | 1,6 / 5,0 / 4,0 / 3,0 | Esquinas en L y apoyos |
+| `pocket_t` / `pocket_h` | 1,2 / 2,5 | Paredes del bolsillo del módulo |
+| `corner_t` / `corner_arm` | 1,6 / 4,0 | Esquinas en L del extremo de abajo |
 | `trim_d` / `trim_h` (aro: diámetro / cuánto sobresale) | 34,0 / 7,0 | |
 | `trim_ring_w` / `trim_step` / `trim_lip` | 3,5 / 1,0 / 1,0 | Aro exterior: ancho, escalón hacia el cono, borde plano antes del primer escalón |
 | `trim_steps` / `trim_floor` | 7 / 1,0 | Escalones del cono; tramo recto al fondo |
@@ -112,14 +117,33 @@ Referencias: X sobre el lado de 98 (los pines en el extremo +X), Y sobre el lado
 
 ### Seeed XIAO ESP32-S3 Sense
 
-| Qué | Medida |
-|---|---|
-| Placa sola | 21 × 17,8 |
-| Con la placa de expansión (cámara, mic, microSD) | ~21 × 17,8 × 15 |
+Fuente: modelo 3D oficial de Seeed, [`seeed-studio-xiao-esp32s3-sense-3d_model.zip`](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/seeed-studio-xiao-esp32s3-sense-3d_model.zip) (STEP del 2023-05-27, con el módulo OV2640, el mismo de esta cámara), enlazado desde la [wiki](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/). Las medidas se sacaron del STEP con [`tools/step_bbox.py`](tools/step_bbox.py) (cajas envolventes por componente y círculos del lente, siguiendo las transformaciones del ensamble):
 
-La cámara OV2640 va en un flex: su posición depende de cómo se doble. Medidas nominales de Seeed, no verificadas con calibre.
+```bash
+python3 models/tools/step_bbox.py "Seeed Studio XIAO-ESP32-S3-Sense.step"
+```
 
-Seeed **no publica** en texto el diámetro del lente, su posición sobre la placa ni su altura, ni la posición del USB-C, de la ranura microSD o del conector de antena. Solo están en los archivos CAD de la [wiki](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/) (DXF sin cotas, STEP, proyecto KiCad). Hay que medirlos y anotarlos acá. Además, según la wiki, las placas nuevas ya no traen OV2640 sino OV5640 u OV3660, con otro módulo de cámara.
+```bash
+python3 models/tools/step_bbox.py "Seeed Studio XIAO-ESP32-S3-Sense.step" "Camer"
+```
+
+(el componente se llama así, "Camer Module", en el STEP). Ejes del STEP: Y es el apilado (hacia la cámara), X el lado largo (USB-C en +X), Z el ancho.
+
+| Qué | Medida | En el STEP |
+|---|---|---|
+| Placa principal | 20,955 × 17,78, espesor ~1 | X −8,673…12,282; Z −15,001…2,779; Y 0…1 |
+| Placa de expansión | 15,18 × 17,78, espesor 1,25; sobresale 0,8 del extremo opuesto al USB-C | X −9,473…5,703; Y 3,93…5,18 |
+| USB-C | Sobre la placa principal, en el extremo +X, sobresale ~1,5 del borde; a lo ancho de 4,4 a 13,4 | Y hasta 4,21 |
+| Botones BOOT y RESET | En las dos esquinas del extremo del USB-C, 2,6 × 1,6, alto 0,73 sobre la placa | X 9,4…12,0 |
+| Conector U.FL (antena) | Extremo opuesto al USB-C, del lado Z− | X −8,45…−5,45; Z −12,4…−9,3 |
+| Cuerpo del módulo de cámara | 8,0 × 8,0, alto 2,10; sobresale 0,47 del borde del USB-C | X 4,75…12,75; Z −10,75…−2,75; Y 7,95…10,05 |
+| Placa del módulo (debajo del cuerpo) | 12 de ancho (Z) × 8 | Z −12,75…−0,75 |
+| Flex del módulo | 6 de ancho, sale del lado del cuerpo opuesto al USB-C | Z −9,75…−3,75 |
+| Lente: centro | A 3,53 del borde del USB-C; 0,64 corrido del centro hacia Z− (lado del U.FL) | X 8,75; Z −6,75 |
+| Lente: barril (de la base a la punta) | Ø7,85 (1,90 de alto) → Ø6,32 (0,75) → Ø6,0 (0,75) → Ø5,3 (0,26); alto total 3,66 sobre el cuerpo; frente Ø4,0, apertura Ø1,5 | Y 10,05…13,71 |
+| Alto total | De la cara trasera de la placa principal (Y −0,25 con lo de abajo) a la punta del lente: ~14 (Seeed publica 15) | |
+
+Ojo: según la wiki, las placas nuevas traen OV5640 u OV3660 con otro módulo; si cambia la cámara, revisar estas medidas. Pendiente: verificar con calibre en la placa real.
 
 ### Encoder EC11
 
