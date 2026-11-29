@@ -12,7 +12,7 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 | [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 7,9. | Sin imprimir |
 | [`camera_front.scad`](camera_front.scad) | Frente de la cámara y soporte del lente (dos piezas). Paramétrico; medidas de la XIAO del modelo 3D de Seeed. | En prueba de impresión (versión anterior); sin verificar con calibre |
 | [`camera_front.stl`](camera_front.stl) | El frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. | Sin imprimir |
-| [`camera_mount.stl`](camera_mount.stl) | Soporte del lente: redondel bajo + bolsillo de la cámara, entra por atrás en el hueco del frente (sale de `camera_front.scad` con `part="mount"`). Ø30,6 × 7,5. | Sin imprimir |
+| [`camera_mount.stl`](camera_mount.stl) | Soporte del lente: redondel bajo + bolsillo de la cámara, entra por atrás en el hueco del frente (sale de `camera_front.scad` con `part="mount"`). Ø30,6 × 7,5. | 1ª impresión: bolsillo muy ancho y muy alto (pegaba en el zócalo de la SD), juego del lente de más y placa muy justa a los costados. Ajustado, falta reimprimir |
 | [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), incluido por las dos piezas para que siempre coincidan. No genera STL. | — |
 
 El marco va atrás y el frente adelante; se unen borde contra borde (todavía no tienen tornillos ni guías entre sí).
@@ -86,11 +86,14 @@ Parámetros por defecto:
 | `barrel` (escalones del barril, de la base a la punta: Ø × alto) | 7,85 × 1,90 / 6,32 × 0,75 / 6,0 × 0,75 / 5,3 × 0,26 | Modelo 3D de Seeed. Agujero para la base: 8,45 |
 | `barrel_h` (alto del barril sobre el cuerpo del módulo) | 3,66 | Modelo 3D de Seeed |
 | `module_body` | 8,0 × 8,0 | Cuerpo cuadrado del módulo, centrado en el lente |
-| `module_pcb` | 12,0 × 8,0 | Placa del módulo debajo del cuerpo (más ancha a los costados) |
+| `module_pcb` | 12,0 × 8,0 | Placa del módulo debajo del cuerpo (más ancha a los costados; el bolsillo no llega hasta ella) |
 | `stack_h` (cara del módulo a la cara trasera de la placa principal) | 10,30 | Modelo 3D de Seeed. Las esquinas en L llegan hasta ahí |
 | `depth` (profundidad total) | 25,0 | Atrás tiene que entrar la XIAO y el header de la pantalla (8,38 detrás de su PCB) más los cables |
 | `plate_t` | 2,0 | |
-| `fit` | 0,3 | |
+| `fit` | 0,3 | Juego general: el redondel en el agujero del frente, los extremos de la placa |
+| `side_fit` | 0,6 | Juego a cada costado largo de la placa (esquinas L y clips del soporte). Con 0,3 entraba muy justo |
+| `module_fit` | 0,2 | Juego alrededor del cuerpo del módulo en su bolsillo |
+| `lens_fit` | 0,15 | Juego alrededor del anillo base del barril (centra el lente) |
 | `lens_pos` | centro del frente | Visto desde el frente |
 | `corner_t` / `corner_arm` / `corner_side` | 1,6 / 4,0 / 5,0 | Esquinas en L del extremo de abajo: grosor, brazo sobre el borde de abajo, brazo lateral (lleva el gancho; más largo choca con el reborde del soporte) |
 | `clip_barb` / `clip_ramp` / `clip_zfit` | 0,6 / 0,9 / 0,2 | Ganchos: cuánto pasan sobre la placa, alto de la rampa, juego con la cara trasera |
@@ -99,8 +102,9 @@ Parámetros por defecto:
 | `ring_chamfer` | 0,6 | Bisel del borde del redondel |
 | `collar` | 2,0 | Reborde cónico a 45° detrás del frente |
 | `grooves` / `groove_d` | 4 / 0,4 | Surcos concéntricos en V |
-| `bore_d` / `bore_chamfer` | 7,0 / 1,0 | Agujero del frente del redondel (deja pasar el barril sobre su base) y su bisel |
-| `pocket_t` / `pocket_h` | 1,2 / 2,5 | Paredes del bolsillo del módulo |
+| `bore_d` / `bore_chamfer` | 6,7 / 1,0 | Agujero del frente del redondel (deja pasar el barril sobre su base) y su bisel |
+| `pocket_t` / `pocket_h` | 1,2 / 1,2 | Paredes del bolsillo del módulo: abrazan solo el cuerpo de 8 × 8 y son bajas para no chocar con la placa del módulo de 12 de ancho ni con el zócalo de la microSD. En la 1ª impresión medían 2,5 y pegaban en el zócalo, así que la placa no asentaba |
+| `sd_drop` | 2,27 | Cuánto más atrás que la cara del módulo queda la parte de arriba del zócalo de la microSD (sale del STEP). Las paredes laterales del bolsillo pasan sobre él |
 | `key_w` / `key_len` | 3,0 / 4,5 | Aleta de la traba: ancho y largo desde el borde del hueco |
 | `key_post` / `key_post_h` | 2,0 × 2,5 / 4,5 | Postes de la traba en el frente |
 | `key_fit` | 0,2 | Juego entre la aleta y cada poste |
@@ -153,6 +157,7 @@ python3 models/tools/step_bbox.py "Seeed Studio XIAO-ESP32-S3-Sense.step" "Camer
 | Conector U.FL (antena) | Extremo opuesto al USB-C, del lado Z− | X −8,45…−5,45; Z −12,4…−9,3 |
 | Cuerpo del módulo de cámara | 8,0 × 8,0, alto 2,10; sobresale 0,47 del borde del USB-C | X 4,75…12,75; Z −10,75…−2,75; Y 7,95…10,05 |
 | Placa del módulo (debajo del cuerpo) | 12 de ancho (Z) × 8 | Z −12,75…−0,75 |
+| Zócalo microSD (en la placa de expansión) | 5,55 × 11,43, arriba en Y 7,78 (2,27 detrás de la cara del módulo) | X 0,108…5,658 (justo debajo del módulo, del lado opuesto al USB-C); Z −12,10…−0,67 |
 | Flex del módulo | 6 de ancho, sale del lado del cuerpo opuesto al USB-C | Z −9,75…−3,75 |
 | Lente: centro | A 3,53 del borde del USB-C; 0,64 corrido del centro hacia Z− (lado del U.FL) | X 8,75; Z −6,75 |
 | Lente: barril (de la base a la punta) | Ø7,85 (1,90 de alto) → Ø6,32 (0,75) → Ø6,0 (0,75) → Ø5,3 (0,26); alto total 3,66 sobre el cuerpo; frente Ø4,0, apertura Ø1,5 | Y 10,05…13,71 |

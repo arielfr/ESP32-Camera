@@ -49,13 +49,20 @@ lens_off     = [8.251, 18.223];
 barrel       = [[7.85, 1.90], [6.32, 0.75], [6.00, 0.75], [5.30, 0.26]];
 barrel_h     = 3.66;           // lens barrel height above the module body
 module_body  = [8.0, 8.0];     // square module body, centred on the lens
+body_h       = 2.10;           // module body height (the wider module board starts behind it)
+// The microSD socket sits right below the module (bottom end), its top this
+// far behind the module's top face; the pocket's side walls reach over it.
+sd_drop      = 2.27;
 module_pcb   = [12.0, 8.0];    // module board under the body (wider across)
 stack_h      = 10.30;          // module top face to the main board's back face
 
 /* ---------------- Front ---------------- */
 depth        = 25.0;  // total depth of this part (plate + wall)
 plate_t      = 2.0;   // front plate thickness
-fit          = 0.3;   // clearance around the board, the module, the lens and the ring
+fit          = 0.3;   // general clearance (the ring in the front hole, the board ends)
+side_fit     = 0.6;   // clearance on each long side of the board (the first print was too tight)
+module_fit   = 0.2;   // clearance around the module body in its pocket
+lens_fit     = 0.15;  // clearance around the barrel's base ring (keeps the lens centred)
 lens_pos     = case_outer / 2;  // lens centre seen from the front (default: centred)
 corner_t     = 1.6;   // L wall thickness
 corner_arm   = 4.0;   // L arm length along the bottom edge
@@ -83,10 +90,11 @@ ring_chamfer = 0.6;   // 45-degree chamfer on the ring's outer front edge
 collar       = 2.0;   // 45-degree collar behind the plate: radial overhang = height
 grooves      = 4;     // concentric V-grooves on the ring face
 groove_d     = 0.4;   // groove depth (45-degree walls)
-bore_d       = 7.0;   // front bore (clears the barrel above its base ring)
+bore_d       = 6.7;   // front bore (clears the barrel above its base ring)
 bore_chamfer = 1.0;   // 45-degree chamfer where the bore meets the face
 pocket_t     = 1.2;   // module pocket wall thickness
-pocket_h     = 2.5;   // module pocket wall height (body + part of its board)
+pocket_h     = 1.2;   // module pocket wall height: well short of the module board
+                      // and of the microSD socket behind the module (sd_drop)
 
 /* ---------------- Rotation key ---------------- */
 // A fin on top of the mount's collar drops between two posts on the back of
@@ -107,7 +115,7 @@ plug_h   = ring_proud + plate_t;        // the ring part that goes through the p
 mount_z  = plug_h + collar;             // back face of the mount = module top face
 lens_tip = mount_z - barrel_h;          // lens tip, behind the ring face
 base_top = mount_z - barrel[0][1];      // where the barrel's base ring ends
-hole_r   = barrel[0][0] / 2 + fit;      // bore for the base ring
+hole_r   = barrel[0][0] / 2 + lens_fit;      // bore for the base ring
 step_z   = base_top - 0.2;              // the bore narrows here
 bore_r   = bore_d / 2;
 echo(str("Lens tip behind the ring face: ", lens_tip, " mm"));
@@ -118,8 +126,8 @@ lens_c    = [case_outer[0] - lens_pos[0], lens_pos[1]];
 board_rel = [-(board[0] - lens_off[0]), -lens_off[1]];
 // The board's back face in front coordinates (the mount's back is the module top).
 board_back_z = mount_z - ring_proud + stack_h;
-mod_env   = [max(module_body[0], module_pcb[0]), max(module_body[1], module_pcb[1])]
-            + [2 * fit, 2 * fit];
+// The pocket hugs the module body only (the 12-wide module board is deeper).
+mod_env   = module_body + [2 * module_fit, 2 * module_fit];
 
 // Key: the fin starts at the hole edge; the posts start just outside the
 // collar, so they never touch it.
@@ -131,12 +139,12 @@ post_x   = key_w / 2 + key_fit + key_post[0] / 2;  // post centre off the axis
 
 // The mount clip walls have to stand on the mount's back disk.
 mount_back_r = ring_r + fit + collar;
-clip_corner_r = max([for (x = [board_rel[0] - fit - clip_t, board_rel[0] + board[0] + fit + clip_t],
+clip_corner_r = max([for (x = [board_rel[0] - side_fit - clip_t, board_rel[0] + board[0] + side_fit + clip_t],
                           y = clip_v) norm([x, y])]);
 
 assert(lens_tip > 0.3, "the lens would stand out of the ring");
 // The tops of the L corners' side arms have to clear the mount's collar.
-corner_top_r = min([for (x = [board_rel[0] - fit, board_rel[0] + board[0] + fit])
+corner_top_r = min([for (x = [board_rel[0] - side_fit, board_rel[0] + board[0] + side_fit])
                         norm([x, board_rel[1] - fit + corner_side])]);
 
 assert(clip_corner_r < mount_back_r, "mount clips stick out of the mount's back disk");
@@ -147,6 +155,8 @@ assert(plug_h + key_post_h > plug_h + (post_r0 - key_r0) + 0.5,
        "key posts too short to catch the fin");
 assert(bore_r > barrel[1][0] / 2 + 0.15, "bore_d too small for the lens barrel");
 assert(step_z > bore_chamfer + 0.4, "bore chamfer runs into the base ring bore");
+assert(pocket_h < body_h - 0.3, "module pocket would reach the module board");
+assert(pocket_h < sd_drop - 0.8, "module pocket walls would hit the microSD socket");
 assert(board_back_z < depth, "depth too small for the XIAO stack");
 
 /* ---------------- Front ---------------- */
@@ -181,8 +191,8 @@ module corner() {
 // Only the bottom end: at the USB-C end the module overhangs the board and
 // the mount's pocket locates that end instead.
 module board_corners() {
-    o = lens_c + board_rel - [fit, fit];
-    w = board[0] + 2 * fit;
+    o = lens_c + board_rel - [side_fit, fit];
+    w = board[0] + 2 * side_fit;
     translate(o) {
         corner();
         translate([w, 0, 0]) mirror([1, 0, 0]) corner();
@@ -248,8 +258,8 @@ module mount_clips() {
     catch_z = mount_z + stack_h + clip_zfit;
     h = catch_z + clip_ramp - mount_z;
     len = clip_v[1] - clip_v[0];
-    xl = board_rel[0] - fit;                // left board edge (with play)
-    xr = board_rel[0] + board[0] + fit;     // right board edge
+    xl = board_rel[0] - side_fit;                // left board edge (with play)
+    xr = board_rel[0] + board[0] + side_fit;     // right board edge
     translate([0, clip_v[0], 0]) {
         translate([xl - clip_t, 0, mount_z - 0.01]) cube([clip_t, len, h + 0.01]);
         translate([xl, 0, catch_z]) barb(len);
