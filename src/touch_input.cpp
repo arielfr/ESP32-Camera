@@ -223,7 +223,9 @@ static void taskTouch(void *) {
       } else {
         lx = x; ly = y;
       }
-      if (!shutterMode && !longFired && millis() - t0 > TOUCH_LONG_MS &&
+      // Not in WiFi mode: there a long press means exit (encoder), and a resting
+      // finger or palm would drop every portal client.
+      if (!shutterMode && !longFired && appState != STATE_WIFI_MODE && millis() - t0 > TOUCH_LONG_MS &&
           abs(lx - sx) < TOUCH_MOVE_TOL && abs(ly - sy) < TOUCH_MOVE_TOL) {
         sendTouchEvent(INPUT_ENC_LONG);  // same meaning as an encoder long press
         longFired = true;
@@ -400,7 +402,18 @@ int translateTouch(const InputEvent &ev, InputEvent *out, int maxOut) {
         bool pageDown = (swipe == SWIPE_UP)   || (tap && SET_DOWN_BTN.contains(x, y));
         bool pageUp   = (swipe == SWIPE_DOWN) || (tap && SET_UP_BTN.contains(x, y));
         if (pageDown || pageUp) {
-          for (int k = 0; k < SET_VISIBLE; k++) emit(pageDown ? INPUT_ENC_CW : INPUT_ENC_CCW);
+          // Set the page directly: emitting SET_VISIBLE encoder steps overflowed
+          // the caller's event buffer and wrapped around at the ends of the list.
+          // Disabled arrows (first / last page) do nothing.
+          const int maxTop = SETTINGS_COUNT > SET_VISIBLE ? SETTINGS_COUNT - SET_VISIBLE : 0;
+          int newTop = top + (pageDown ? SET_VISIBLE : -SET_VISIBLE);
+          if (newTop > maxTop) newTop = maxTop;
+          if (newTop < 0) newTop = 0;
+          if (newTop != top) {
+            // settingsScrollTop() keeps the cursor on the last visible row
+            settingsIndex = (newTop == 0) ? 0 : newTop + SET_VISIBLE - 1;
+            notifyRedraw();
+          }
           break;
         }
         for (int v = 0; v < SET_VISIBLE && top + v < SETTINGS_COUNT; v++) {

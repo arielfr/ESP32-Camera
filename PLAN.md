@@ -37,6 +37,7 @@
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
 - [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
+- [ ] Arreglos de la revisión del punto 10 (2026-11-28): ver su lista "A verificar en la placa".
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---
@@ -73,7 +74,7 @@ Primero solo la pantalla; el touch va en el punto 8.
 - **Viewfinder:** la cámara entrega 320×240 (QVGA). Opciones: mostrarlo 1:1 con bordes, escalarlo (cuesta CPU) o pedir HVGA 480×320. Esta última obliga a agrandar `DISP_BUF_SIZE` (300 KB por frame RGB565) y usa más PSRAM.
 - **Alimentación:** VCC a 3.3 V, porque con batería el pin de 5 V de la XIAO se apaga. Backlight (`LED`) a 3.3 V o a un GPIO.
 - **Pines:** se reutilizan los de la pantalla actual (CS 1, DC 2, RST 3, SCK 7, MOSI 9). La ranura SD del módulo no se usa; sigue la de la XIAO.
-- Los STL de la carcasa (`models/`) no van a servir para la pantalla de 3.5".
+- Los STL de la carcasa original se quitaron de `models/` (2026-11-28); hay un marco frontal nuevo para la de 3.5" (ver `models/README.md`).
 
 **Decisiones pendientes:**
 - [x] Pinera confirmada con la foto. Es un módulo tipo MSP3520 de 14 pines (T_IRQ, T_DO, T_DIN, T_CS, T_CLK, SDO, LED, SCK, SDI, DC/RS, RESET, CS, GND, VCC), con su propia ranura SD (no se usa).
@@ -239,7 +240,7 @@ Elegidas por el usuario de una lista de ideas.
 
 **A verificar en la placa:**
 - [ ] Grabar y cortar la energía a mitad de la grabación → al arrancar, el log muestra `[REC] Recovered …` y el video se reproduce (galería y VLC; duraciones de audio y video iguales, regla 10).
-- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD REMOVED`; al volver a ponerla, se recupera el clip.
+- [ ] Grabar y sacar la SD a mitad → `REC STOPPED / SD WRITE ERROR` (desde el punto 10 ya no se distingue "sacada" de "falló la escritura"); al volver a ponerla, se recupera el clip.
 - [ ] FPS de grabación con el flush cada 1 s (`[REC] Actual FPS`, antes ~9,8).
 - [ ] Sin SD: el viewfinder queda en ~14,8 FPS salvo un tirón cada ~15 s. Al poner la SD y apretar el disparador, se monta enseguida (puede hacer falta un segundo toque).
 - [ ] GRID y FX con el dedo y con el encoder; que se recuerden tras reiniciar. Que el efecto se vea también en la foto HD.
@@ -254,3 +255,44 @@ Elegidas por el usuario de una lista de ideas.
 - [x] **Tiempo de video restante** (2026-11-28): a la derecha de la banda superior (punto rojo + `9h12m` / `45 min`), con el bitrate de la última grabación (tamaño / duración, clips de 5 s o más) o ~135 KB/s hasta la primera. El contador de fotos ahora dice `80.081 photos` (sin "left", por espacio). Sin verificar en la placa.
 - [x] **Tamaño de la SD** junto al estado en la columna (`SD 64GB`: GB decimales desde `SD.cardSize()`, como lo dice la tarjeta). Sin verificar en la placa.
 - [x] **Botón TMR** en la barra del viewfinder (Off → 3 → 5 → 10 s) y el botón de efecto muestra solo el nombre. Effect y Self Timer salieron de Settings (15 filas; ids 5 y 13 y sus claves NVS sin cambios, `SETTINGS_ID_COUNT` = 17). Sin verificar en la placa.
+
+## 10. Revisión de código: arreglos de bugs — ✅ implementado (2026-11-28), compila sin warnings, sin probar en la placa
+Salieron de una revisión de todo `src/`.
+- [x] **Lista de la galería entre núcleos:** la arman y la liberan `taskInput` y la lee `taskDisplay`. Ahora la protege `galleryListMutex` (solo para operaciones cortas de memoria). Las vistas, el reproductor y el slideshow copian la ruta con `galleryCopyPath()`, y el borrado usa `galleryRemoveEntry()`. Antes el shutter, o "atrás" durante una grilla lenta, podían liberar la lista mientras se usaba: uso de memoria liberada, o un puntero nulo y una división por cero en el slideshow (reinicio).
+- [x] **Reproductor y slideshow:** al salir no pisan el estado si otra tarea ya lo cambió (`appStateTransition`, un compare-and-swap). El shutter durante la reproducción ahora vuelve a IDLE de verdad (regla 7).
+- [x] **Inicio de grabación fallido** (no se pudo crear el AVI): se vuelve a poner la cámara en modo preview y aparece "SD WRITE ERROR". Antes el viewfinder mostraba basura.
+- [x] **AVI corrupto:** saltar un chunk ya no puede dar la vuelta en 32 bits y repetir el mismo chunk para siempre con `spiMutex` tomado (`aviSkipChunk`).
+- [x] **Settings con touch:** las flechas y el swipe cambian de página directamente. Antes mandaban 4 pasos del encoder: se perdía uno y daban la vuelta al llegar a los extremos.
+- [x] **Modo WiFi:** un toque largo ya no sale del modo (cortaba a los clientes del portal). Se sale con el botón atrás.
+- [x] **Shutter:** el chequeo de la SD ya no toma `spiMutex` con timeout. Con el bus ocupado, la foto o el video se descartaban sin mensaje.
+- [x] **Grabación con la SD casi llena:** el recorder corta solo cuando quedan `SD_RESERVE_BYTES` libres (contados desde el espacio libre al empezar), para que `endAVI()` tenga lugar para INFO/idx1. El cartel dice "SD FULL!" o "SD WRITE ERROR", según el motivo real.
+- [x] **Timelapse:** se detiene con "SD FULL!" o "NO SD CARD!" al llegar a la reserva, y descuenta el espacio de cada foto.
+- [x] **Miniaturas:** se vuelve a crear `/.thumbs` si falta (antes quedaba un flag estático en `true` después de cambiar la tarjeta).
+- [x] **Portal:** las filas de archivos se arman con el DOM (`textContent` y `addEventListener`), sin HTML con el nombre del archivo, para evitar XSS. `/api/files` suelta `spiMutex` cada 16 archivos y lista solo los nombres que acepta `validateFileParam`.
+- [x] **Galería:** se ignoran los nombres que no entran en `GALLERY_NAME_LEN`. Antes se truncaban y no se podían abrir ni borrar.
+- [x] **Slideshow** (encontrado al probar por serie): si el shutter libera la lista mientras carga una foto, el slideshow espera a que `emergencyExitToIdle()` ponga IDLE. Antes salía un instante a MENU_MAIN.
+
+La prueba por serie usó una entrada de comandos temporal (shutter, encoder, toques), que ya se sacó del código.
+
+**A verificar en la placa**
+- [x] Reproducir un video y apretar el shutter (corto): tiene que volver al viewfinder. Mantenerlo apretado: tiene que empezar a grabar y frenar bien. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla.
+- [x] Slideshow: apretar el shutter varias veces justo cuando cambia la foto. No debe reiniciarse la placa. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (11 intentos con distintos tiempos.)
+- [x] Grilla de fotos sin miniaturas guardadas (borrar `/.thumbs`): apretar "atrás" mientras se dibujan. No debe colgarse ni reiniciarse. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. ("Atrás" y shutter en 7 momentos distintos.)
+- [x] Borrar una foto y un video desde la galería: tienen que volver a la grilla correcta. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (Se borraron solo archivos de prueba.)
+- [x] Settings con el dedo: las flechas y el swipe avanzan de a una página y se frenan en el principio y en el final. ✅ por serie (2026-11-28): estados y logs correctos, sin reinicios; falta mirarlo en pantalla. (Índices 0→7→11→14 y 14→10→6→0.)
+- [ ] Modo WiFi: dejar el dedo apoyado 1 s no tiene que salir. El botón atrás sí sale.
+- [ ] Sacar la SD, volver a ponerla (o poner otra recién formateada) sin reiniciar y abrir la galería: se vuelve a crear `/.thumbs` y la segunda vez carga rápido.
+- [ ] Portal: la lista, la descarga, el borrado individual, la selección múltiple y el borrado por lotes siguen funcionando.
+- [ ] (Opcional) Con una SD casi llena: grabar hasta que corte solo con "SD FULL!", y verificar que el clip abre en VLC.
+- [ ] (Opcional) SD protegida contra escritura: al intentar grabar aparece "SD WRITE ERROR" y el viewfinder sigue bien.
+
+**Pendientes de la revisión (no se arreglaron)**
+- Shutter y encoder a la vez en IDLE (una foto pendiente, o un deinit de la cámara desde otro núcleo).
+- La salida del timelapse puede hacer un deinit de la cámara después de que otra tarea la reinició.
+- El shutter no hace nada en modo WiFi (regla 7).
+- El atajo de calibración puede dibujar Settings encima de la cruz.
+- `/api/download` manda `Content-Length` y `chunked` a la vez.
+- Una foto con efecto cerca de 512 KB se guarda, pero no se muestra (el EXIF la pasa del tope).
+- Los videos de 1,2 s o menos no tienen miniatura (se pide el frame 12).
+- `deinitMicrophone()` no está sincronizado con el recorder.
+- Si el stop tarda, quedan frames viejos en `recFrameQueue`.

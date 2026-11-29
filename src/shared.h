@@ -388,6 +388,14 @@ typedef struct { int idx; size_t len; } RecFrame;
 extern LGFX tft;
 extern SemaphoreHandle_t spiMutex;
 extern volatile AppState appState;
+// Atomically sets appState to `to` only if it is still `from`. Used by
+// long-running screens (player, slideshow) on exit, so they don't overwrite a
+// state another task set meanwhile (e.g. the shutter's exit to IDLE, rule 7).
+static inline bool appStateTransition(AppState from, AppState to) {
+  AppState expected = from;
+  return __atomic_compare_exchange_n(&appState, &expected, to, false,
+                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
 extern EventGroupHandle_t appEvents;
 extern QueueHandle_t inputEventQueue;
 extern SDStatus globalSDState;
@@ -547,6 +555,9 @@ void runTouchCalibration();                 // blocking, called from taskInput
 // ================= FUNCTION PROTOTYPES — gallery.cpp =================
 void scanGalleryFiles(bool videosOnly);
 void freeGalleryFiles();
+// Copies entry `idx` of the gallery list (thread-safe). False if out of range.
+bool galleryCopyPath(int idx, char *out, size_t n);
+void galleryRemoveEntry(int idx);   // after deleting the file; adjusts galleryIndex
 void drawGalleryTypeMenu();
 void drawPhotoGrid();
 void drawVideoGrid();
