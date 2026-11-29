@@ -128,15 +128,22 @@ function renderFiles(){
   let chk=selectedFiles.has(f.name);
   let div=document.createElement('div');
   div.className='file'+(chk?' checked':'');
-  let fn=f.name.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-  div.innerHTML=
-   '<div class="chk-wrap"><input type="checkbox" data-name="'+f.name+'" '+(chk?'checked':'')+' onchange="toggleCheck(\''+fn+'\')" /></div>'+
-   '<img class="thumb" loading="lazy" src="/api/preview?file='+encodeURIComponent(f.name)+'" alt="">'+
-   '<div class="file-info"><div class="file-name">'+f.name+'</div><div class="file-size">'+sz+'</div></div>'+
-   '<div class="btns">'+
-   '<a class="btn btn-dl" download href="/api/download?file='+encodeURIComponent(f.name)+'">&#11015;</a>'+
-   '<button class="btn btn-del" onclick="confirmDel(\''+fn+'\')">&#128465;</button>'+
-   '</div>';
+  // Built with DOM APIs, not HTML strings: a file name is untrusted (anyone can
+  // put files on the card) and must never be parsed as markup or script.
+  let mk=(tag,cls)=>{let e=document.createElement(tag);if(cls)e.className=cls;return e;};
+  let cw=mk('div','chk-wrap'),cb=mk('input');
+  cb.type='checkbox';cb.dataset.name=f.name;cb.checked=chk;
+  cb.addEventListener('change',()=>toggleCheck(f.name));
+  cw.appendChild(cb);
+  let img=mk('img','thumb');img.loading='lazy';img.alt='';
+  img.src='/api/preview?file='+encodeURIComponent(f.name);
+  let info=mk('div','file-info'),nm=mk('div','file-name'),sze=mk('div','file-size');
+  nm.textContent=f.name;sze.textContent=sz;info.append(nm,sze);
+  let btns=mk('div','btns'),dl=mk('a','btn btn-dl'),del=mk('button','btn btn-del');
+  dl.download='';dl.href='/api/download?file='+encodeURIComponent(f.name);dl.textContent='\u2B07';
+  del.textContent='\u{1F5D1}';del.addEventListener('click',()=>confirmDel(f.name));
+  btns.append(dl,del);
+  div.append(cw,img,info,btns);
   wrap.appendChild(div);
  });
  el.innerHTML='';el.appendChild(wrap);
@@ -384,26 +391,43 @@ void startWiFiMode() {
       return;
     }
     String json = "[";
+    json.reserve(4096);
     bool first = true;
+    // Release spiMutex every few entries: each openNextFile() reads the card, and
+    // with hundreds of files one long hold stalled the display, the touch and
+    // this async_tcp task (watchdog). The SD monitor doesn't remount in WiFi mode,
+    // so the directory handle stays valid between batches.
+    const int BATCH = 16;
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       File root = SD.open("/");
       if (root) {
+        int inBatch = 0;
         File f = root.openNextFile();
         while (f) {
           if (!f.isDirectory()) {
             String name = f.name();
-            // Only list .jpg and .avi files
-            if (name.endsWith(".jpg") || name.endsWith(".avi")) {
+            // Only what the other routes accept (.jpg/.avi, printable ASCII,
+            // <= 64 chars): anything else could be listed but not opened.
+            String valid;
+            bool isAvi = false;
+            if (validateFileParam(name, valid, &isAvi)) {
               if (!first) json += ",";
               first = false;
               json += "{\"name\":\"";
-              json += name;
+              json += jsonEscape(valid.substring(1));
               json += "\",\"size\":";
               json += String((unsigned long)f.size());
               json += ",\"isVideo\":";
-              json += name.endsWith(".avi") ? "true" : "false";
+              json += isAvi ? "true" : "false";
               json += "}";
             }
+          }
+          f.close();
+          if (++inBatch >= BATCH) {
+            inBatch = 0;
+            xSemaphoreGive(spiMutex);
+            vTaskDelay(1);
+            xSemaphoreTake(spiMutex, portMAX_DELAY);
           }
           f = root.openNextFile();
         }
