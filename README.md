@@ -158,9 +158,9 @@ The bezel frames the glass and the module PCB sits behind it, inside the perimet
 
 | File | Description |
 |---|---|
-| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a cradle for the XIAO and a hole for the lens only |
+| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount and corners for the XIAO |
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
-| [`camera_lens.stl`](models/camera_lens.stl) | Retro film-camera style lens trim (knurled ring and stepped cone), a separate part glued into a seat in the front; can be printed in another colour |
+| [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
 
 The bezel goes at the back and the front at the front; they meet rim to rim (no fasteners between them yet). Both include [`case_common.scad`](models/case_common.scad), the shared outline.
 

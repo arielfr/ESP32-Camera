@@ -10,9 +10,9 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 |---|---|---|
 | [`tft35_bezel.scad`](tft35_bezel.scad) | Marco frontal de la pantalla de 3,5", paramétrico (OpenSCAD). Es la fuente: se edita este. | Sin imprimir |
 | [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 7,9. | Sin imprimir |
-| [`camera_front.scad`](camera_front.scad) | Frente de la cámara: apoyo para la XIAO Sense y agujero para el lente. Paramétrico. | Sin imprimir; posición y medidas del lente sin medir |
-| [`camera_front.stl`](camera_front.stl) | El mismo frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. | Sin imprimir |
-| [`camera_lens.stl`](camera_lens.stl) | Aro del lente estilo cámara de rollo, pieza aparte (sale de `camera_front.scad` con `part="lens"`). Ø34 × 7. | Sin imprimir |
+| [`camera_front.scad`](camera_front.scad) | Frente de la cámara y soporte del lente (dos piezas). Paramétrico; medidas de la XIAO del modelo 3D de Seeed. | En prueba de impresión (versión anterior); sin verificar con calibre |
+| [`camera_front.stl`](camera_front.stl) | El frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. | Sin imprimir |
+| [`camera_mount.stl`](camera_mount.stl) | Soporte del lente: redondel bajo + bolsillo de la cámara, entra por atrás en el hueco del frente (sale de `camera_front.scad` con `part="mount"`). Ø30,6 × 7,5. | Sin imprimir |
 | [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), incluido por las dos piezas para que siempre coincidan. No genera STL. | — |
 
 El marco va atrás y el frente adelante; se unen borde contra borde (todavía no tienen tornillos ni guías entre sí).
@@ -28,10 +28,10 @@ openscad -o models/camera_front.stl models/camera_front.scad
 ```
 
 ```bash
-openscad -D 'part="lens"' -o models/camera_lens.stl models/camera_front.scad
+openscad -D 'part="mount"' -o models/camera_mount.stl models/camera_front.scad
 ```
 
-Con `-D 'part="assembly"'` se ve el frente con el aro puesto (solo para mirar, no para imprimir).
+Con `-D 'part="assembly"'` se ve el frente con el soporte puesto (solo para mirar, no para imprimir).
 
 ### Marco frontal de la pantalla (`tft35_bezel`)
 
@@ -55,17 +55,26 @@ Parámetros por defecto:
 | `window_margin` | 0,5 | |
 | `window_chamfer` | 1,5 | |
 
-### Frente de la cámara (`camera_front`)
+### Frente de la cámara (`camera_front`): frente + soporte del lente
 
-- Caja abierta con el mismo contorno y pared que el marco: placa frontal de 2,0 y pared hasta una profundidad total de 25.
-- La XIAO va paralela a la placa frontal, con el lado de la cámara hacia adelante y **parada** (lado largo vertical, extremo del USB-C arriba). El módulo de la cámara está apoyado sobre el USB-C, así que el lente queda a 3,53 del borde de ese extremo, no en el centro de la placa.
-- El cuerpo cuadrado del módulo apoya contra la cara trasera de la placa frontal, ubicado por un bolsillo de tres paredes (abierto abajo, por donde sale el flex). Solo el barril redondo del lente pasa por el agujero; su punta sobresale 1,66 del frente, dentro del aro del lente.
-- Dos esquinas en L ubican el extremo de abajo de la placa (el del conector de la cámara). No hay esquinas ni apoyos en el extremo del USB-C: ahí están los botones BOOT y RESET y el módulo sobresale del borde; ese extremo lo ubica el bolsillo del módulo.
-- Agujero = diámetro del lente + 0,3 por lado. Alrededor, un asiento de 0,8 de profundidad (Ø34,6) para el aro del lente.
-- **Aro del lente** (pieza aparte, estilo cámara de rollo): aro exterior moleteado con el borde biselado y un cono negro de 7 escalones concéntricos que baja hasta el agujero de la cámara. Sobresale 7 del frente. Va aparte porque sobresale (así el frente se sigue imprimiendo boca abajo) y para poder imprimirlo en otro color. Se imprime con la cara trasera sobre la cama, sin soportes, y se pega en el asiento. El cono abre a ~58° del eje; la OV2640 ve ~33° (66° de campo), y el `.scad` no compila si el cono baja de 40°, para no oscurecer las esquinas de la imagen.
+Dos piezas, una delante de la otra:
+
+- **Frente** (`part="front"`): caja abierta con el mismo contorno y pared que el marco (placa de 2,0, profundidad total 25), con un hueco redondo de Ø26,6 para el lente y dos esquinas en L que ubican el extremo de abajo de la XIAO (el del conector de la cámara).
+- **Soporte del lente** (`part="mount"`): entra por atrás en el hueco.
+  - **Redondel:** Ø26, sobresale 1,0 del frente, con 4 surcos concéntricos en V y el borde biselado (estilo Kodak Charmera). El lente queda hundido 1,34 adentro del agujero central.
+  - **Reborde:** detrás del frente, un reborde cónico a 45° (2 de alto) apoya en el borde del hueco y lo centra.
+  - **Bolsillo:** en la cara de atrás, un bolsillo de tres paredes ubica el módulo de la cámara, cuyo cuerpo cuadrado apoya contra el soporte. Está abierto abajo, por donde sale el flex. Solo el barril redondo del lente pasa por el agujero.
+  - **Fijación:** se pega o lo sostiene la caja cerrada.
+  - **Color:** se puede imprimir en otro color (negro, como la foto de referencia).
+- La XIAO va paralela al frente, con el lado de la cámara hacia adelante y **parada** (lado largo vertical, extremo del USB-C arriba). El módulo de la cámara está apoyado sobre el USB-C, así que el lente queda a 3,53 del borde de ese extremo, no en el centro de la placa. No hay nada en las esquinas del extremo del USB-C: ahí están los botones BOOT y RESET y el módulo sobresale del borde; ese extremo lo ubica el bolsillo del soporte.
+- **Impresión:** las dos piezas se imprimen boca abajo y sin soportes. El soporte va con el redondel sobre la cama: todas sus caras son planas o a 45° (surcos, bisel del agujero, reborde) y el bolsillo queda arriba.
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
-- Se imprime boca abajo, sin soportes.
-- Pendiente: sujetar la XIAO en profundidad (hoy solo está ubicada de costado; el módulo cuelga del flex y apoya en el USB-C), acceso al USB-C, unión con el marco (tornillos o guías) y salida de los cables a la pantalla.
+- **Pendiente:**
+  - Sujetar la XIAO en profundidad. Hoy solo está ubicada de costado: el módulo apoya en el soporte y la placa cuelga del flex.
+  - Trabar el giro del soporte en el hueco.
+  - Acceso al USB-C.
+  - Unión con el marco (tornillos o guías).
+  - Salida de los cables a la pantalla.
 
 Parámetros por defecto:
 
@@ -73,22 +82,22 @@ Parámetros por defecto:
 |---|---|---|
 | `board` (ancho × alto) | 17,78 × 21,755 | Contorno de las dos placas (la de expansión sobresale 0,8 del lado opuesto al USB-C); parada, USB-C arriba |
 | `lens_off` (centro del lente desde la esquina de abajo a la izquierda, visto del lado de la cámara) | 8,251 × 18,223 | Modelo 3D de Seeed |
-| `lens_d` (diámetro del barril en su base) | 7,85 | Modelo 3D de Seeed. Agujero: 8,45 |
+| `barrel` (escalones del barril, de la base a la punta: Ø × alto) | 7,85 × 1,90 / 6,32 × 0,75 / 6,0 × 0,75 / 5,3 × 0,26 | Modelo 3D de Seeed. Agujero para la base: 8,45 |
 | `barrel_h` (alto del barril sobre el cuerpo del módulo) | 3,66 | Modelo 3D de Seeed |
-| `module_body` / `body_h` | 8,0 × 8,0 / 2,10 | Cuerpo cuadrado del módulo, centrado en el lente |
+| `module_body` | 8,0 × 8,0 | Cuerpo cuadrado del módulo, centrado en el lente |
 | `module_pcb` | 12,0 × 8,0 | Placa del módulo debajo del cuerpo (más ancha a los costados) |
 | `stack_h` (cara del módulo a la cara trasera de la placa principal) | 10,30 | Modelo 3D de Seeed. Las esquinas en L llegan hasta ahí |
 | `depth` (profundidad total) | 25,0 | Atrás tiene que entrar la XIAO y el header de la pantalla (8,38 detrás de su PCB) más los cables |
 | `plate_t` | 2,0 | |
 | `fit` | 0,3 | |
 | `lens_pos` | centro del frente | Visto desde el frente |
-| `pocket_t` / `pocket_h` | 1,2 / 2,5 | Paredes del bolsillo del módulo |
 | `corner_t` / `corner_arm` | 1,6 / 4,0 | Esquinas en L del extremo de abajo |
-| `trim_d` / `trim_h` (aro: diámetro / cuánto sobresale) | 34,0 / 7,0 | |
-| `trim_ring_w` / `trim_step` / `trim_lip` | 3,5 / 1,0 / 1,0 | Aro exterior: ancho, escalón hacia el cono, borde plano antes del primer escalón |
-| `trim_steps` / `trim_floor` | 7 / 1,0 | Escalones del cono; tramo recto al fondo |
-| `knurl_n` / `knurl_d` | 120 / 0,4 | Moleteado del aro exterior |
-| `trim_seat` (asiento en el frente) | 0,8 | |
+| `ring_d` / `ring_proud` (redondel: diámetro / cuánto sobresale) | 26,0 / 1,0 | El hueco del frente es `ring_d` + 0,6 |
+| `ring_chamfer` | 0,6 | Bisel del borde del redondel |
+| `collar` | 2,0 | Reborde cónico a 45° detrás del frente |
+| `grooves` / `groove_d` | 4 / 0,4 | Surcos concéntricos en V |
+| `bore_d` / `bore_chamfer` | 7,0 / 1,0 | Agujero del frente del redondel (deja pasar el barril sobre su base) y su bisel |
+| `pocket_t` / `pocket_h` | 1,2 / 2,5 | Paredes del bolsillo del módulo |
 
 ## Componentes
 
