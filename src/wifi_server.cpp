@@ -1,6 +1,7 @@
 #include "shared.h"
 #include <sys/time.h>
 #include <time.h>
+#include <ESPmDNS.h>
 
 // ================= WIFI FILE SERVER =================
 // WiFi server global — only used in this module.
@@ -281,6 +282,19 @@ static void startSoftAP() {
   Serial.printf("[WIFI] AP '%s' (%s)\n", ssid.c_str(), pass.length() ? "WPA2" : "open");
 }
 
+// Announce the portal as http://camera.local (mDNS responder + an _http._tcp
+// service so browsers/Bonjour browsers can discover it). Restarted together with
+// the AP: the responder is bound to the AP interface, which a restart recreates.
+static void startMdns() {
+  MDNS.end();
+  if (MDNS.begin(WIFI_MDNS_HOST)) {
+    MDNS.addService("http", "tcp", 80);
+    Serial.printf("[WIFI] mDNS: http://%s.local\n", WIFI_MDNS_HOST);
+  } else {
+    Serial.println("[ERR] mDNS responder failed to start (use the IP)");
+  }
+}
+
 static bool hasControlChars(const String &s) {
   for (size_t i = 0; i < s.length(); i++) {
     uint8_t c = (uint8_t)s[i];
@@ -309,6 +323,7 @@ static void wifiRestartTask(void *) {
   if (appState == STATE_WIFI_MODE && webServer) {
     startSoftAP();
     vTaskDelay(pdMS_TO_TICKS(100));
+    startMdns();
     drawWiFiQRScreen(WiFi.softAPIP());  // refresh the pairing screen with the new data
   }
   wifiRestartPending = false;
@@ -356,6 +371,7 @@ void startWiFiMode() {
   delay(100);
   IPAddress ip = WiFi.softAPIP();
   Serial.printf("[WIFI] AP started: IP %s\n", ip.toString().c_str());
+  startMdns();
 
   // Allocate and configure web server
   webServer = new AsyncWebServer(80);
@@ -753,6 +769,7 @@ void stopWiFiMode() {
     webServer = nullptr;
   }
 
+  MDNS.end();
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_OFF);
   Serial.println("[WIFI] AP stopped.");

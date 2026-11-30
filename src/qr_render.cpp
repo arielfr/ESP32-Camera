@@ -6,6 +6,8 @@
 //   1. "Join network": a WIFI: URI (WIFI:S:<ssid>;T:WPA;P:<password>;; or
 //      T:nopass for an open network). iOS and Android offer "Connect to WiFi".
 //   2. "Open portal": http://<ip>, scanned once connected, opens the file manager.
+//      The QR keeps the IP (works on every phone, mDNS or not), while the text
+//      below shows the friendlier http://camera.local for typing it by hand.
 // The network name, password and URL are also printed for PCs/laptops.
 // Credentials are read from NVS every time the screen is drawn (it is redrawn
 // after they change from the portal). Exit: the header back button, a long
@@ -97,6 +99,7 @@ void drawWiFiQRScreen(IPAddress ip) {
   }
   static char url[40];
   snprintf(url, sizeof(url), "http://%s", ip.toString().c_str());
+  static const char *const hostUrl = WIFI_MDNS_HOST ".local";
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
@@ -119,7 +122,7 @@ void drawWiFiQRScreen(IPAddress ip) {
     tft.setTextColor(TFT_GREEN);
     drawFitted(ssid, c1, ty, COL_W - 16);
     tft.setTextColor(TFT_WHITE);
-    tft.drawString(url, c2, ty);
+    drawFitted(hostUrl, c2, ty, COL_W - 16);
 
     uiFont(&fonts::FreeSans9pt7b);
     tft.setTextColor(0x9CF3);

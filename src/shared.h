@@ -127,6 +127,9 @@ static constexpr uint8_t FX_SOFTWARE[FX_COUNT] = {
 // An empty default password means an open network.
 #define WIFI_DEFAULT_SSID "ESP32-Camera"
 #define WIFI_DEFAULT_PASS ""
+// mDNS host name: the portal is announced as http://<WIFI_MDNS_HOST>.local so the
+// pairing screen can show a friendly name instead of the AP's IP address.
+#define WIFI_MDNS_HOST "camera"
 
 // ================= DEBUG FLAGS =================
 // Set to 1 to enable Serial.printf for every InputEvent sent.
