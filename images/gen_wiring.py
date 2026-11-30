@@ -162,21 +162,19 @@ gnd(bx, 796)
 text(bx - 12, 780, 'Shutter', 13, 'end', weight='bold')
 text(bx - 12, 795, 'button', 11, 'end', C['muted'])
 
-# Encoder
+# Encoder: KY-040 module (EC11 on a small board with pull-ups), 5 pins on one edge
 EX, EY, EW = 640, 630, 170
-EPIN_L = {'B': 690, 'C': 720, 'A': 750}
-EPIN_R = {'SW': 690, 'SW ': 720}
-ER = EX + EW
-box(EX, EY, EW, 150, 'EC11 encoder', 'with push button')
-for n, y in EPIN_L.items():
-    pin(EX, y); text(EX + 10, y + 4, n.strip(), 12)
-for n, y in EPIN_R.items():
-    pin(ER, y); text(ER - 10, y + 4, n.strip(), 12, 'end')
-wire([(XL, PY[6]), (LANE['D6'], PY[6]), (LANE['D6'], EPIN_L['B']), (EX, EPIN_L['B'])], C['encb'])
-wire([(XL, PY[5]), (LANE['D5'], PY[5]), (LANE['D5'], EPIN_L['A']), (EX, EPIN_L['A'])], C['enca'])
-wire([(EX, EPIN_L['C']), (EX - 26, EPIN_L['C'])], C['ink'], 2); gnd(EX - 26, EPIN_L['C'])
-wire([(XR, PY[6]), (900, PY[6]), (900, EPIN_R['SW']), (ER, EPIN_R['SW'])], C['sw'])
-gnd_right(ER, EPIN_R['SW '], 18)
+EPIN = {'SW': 690, 'DT': 712, 'CLK': 734, '+': 756, 'GND': 778}
+box(EX, EY, EW, 172, 'KY-040 encoder', 'EC11 on a module')
+for n, y in EPIN.items():
+    pin(EX, y); text(EX + 10, y + 4, n, 12)
+wire([(XL, PY[6]), (LANE['D6'], PY[6]), (LANE['D6'], EPIN['DT']), (EX, EPIN['DT'])], C['encb'])
+wire([(XL, PY[5]), (LANE['D5'], PY[5]), (LANE['D5'], EPIN['CLK']), (EX, EPIN['CLK'])], C['enca'])
+# D7 comes from the right-hand side of the XIAO, around the top of the module
+wire([(XR, PY[6]), (900, PY[6]), (900, 605), (620, 605), (620, EPIN['SW']), (EX, EPIN['SW'])], C['sw'])
+wire([(EX, EPIN['+']), (EX - 18, EPIN['+'])], C['pwr'], 2); v33(EX - 18, EPIN['+'], 'end')
+wire([(EX, EPIN['GND']), (EX - 18, EPIN['GND'])], C['ink'], 2); gnd(EX - 18, EPIN['GND'])
+text(EX + EW - 10, EPIN['+'] + 4, 'never 5 V', 11, 'end', C['pwr'])
 
 # ---------------- Legend ----------------
 lx, ly = 40, 30

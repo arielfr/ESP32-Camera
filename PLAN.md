@@ -308,6 +308,7 @@ Rama `feat/ds3231-rtc`.
 - Sin librería: `Wire` directo (7 registros BCD). Si el flag OSF está en 1 (pila agotada o nunca seteado), la hora se descarta.
 - Módulo previsto: ZS-042 (38 × 22 × 14 mm). A 3,3 V su circuito de carga casi no carga la pila, pero conviene sacar la resistencia `201` (200 Ω) si se usa una CR2032.
 - La batería LiPo (TP4056 + interruptor, sin GPIO) no entra en esta rama.
+- El encoder del usuario es un **KY-040** (2026-11-30): el firmware no cambia (cuenta un paso por detent, en reposo con CLK y DT en alto). Su `+` va a **3V3**, nunca a 5 V. README, diagrama y `models/README.md` lo muestran así.
 
 **Implementado:**
 - `src/rtc.cpp` (nuevo): `rtcInitAtBoot()`, `clockSet()` (reloj del sistema + DS3231), `clockIsValid()`, `clockMakeTime()`.

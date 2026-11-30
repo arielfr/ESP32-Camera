@@ -36,7 +36,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 |---|---|
 | Microcontroller | Seeed Studio XIAO ESP32-S3 Sense (OV2640 camera, PDM microphone and microSD slot on the expansion board) |
 | Display | 3.5" TFT LCD, ILI9488, 320×480 native (used in landscape, 480×320), SPI, with XPT2046 resistive touch (Hosyond / MSP3520 style, 14-pin module) |
-| Rotary encoder | EC11 with push button (a KY-040 module also works) |
+| Rotary encoder | KY-040 module (an EC11 with push button on a small board with pull-ups). A bare EC11 also works |
 | Shutter button | 1× tactile button |
 | Real-time clock | DS3231 module (e.g. ZS-042) with a CR2032 coin cell. Optional: without it the clock is lost at power-off |
 | Storage | microSD card, FAT32 formatted, in the XIAO Sense slot |
@@ -99,13 +99,17 @@ The module's own SD slot (`SD_*` pins) is **not connected**: photos and videos g
 | Part | Connection | XIAO label | GPIO |
 |---|---|---|---|
 | Shutter button | one leg to the pin, the other to GND | D4 | 5 |
-| Encoder CLK (A) | EC11 pin A | D5 | 6 |
-| Encoder DT (B) | EC11 pin B | D6 | 43 |
-| Encoder C (common) | GND | GND | - |
-| Encoder SW (push button) | one side to the pin, the other to GND | D7 | 44 |
-| KY-040 module `+` | only if you use the KY-040 module | 3V3 | - |
+| Encoder (KY-040) CLK | | D5 | 6 |
+| Encoder (KY-040) DT | | D6 | 43 |
+| Encoder (KY-040) SW | push button | D7 | 44 |
+| Encoder (KY-040) `+` | **3V3, never 5 V** | 3V3 | - |
+| Encoder (KY-040) GND | | GND | - |
 
-The firmware enables internal pull-ups on the encoder and shutter pins, so no external resistors are needed.
+- **KY-040 `+` goes to 3V3:** it powers the module's pull-up resistors on CLK and DT. On 5 V they would put 5 V into the ESP32 pins, which only take 3.3 V.
+- If turning the knob moves the selection the wrong way, swap the CLK and DT wires (no code change).
+- The module's GND pin is both the encoder common and the other side of the push button.
+- **Bare EC11 instead of the module:** A → D5, B → D6, C (middle pin) → GND, one push-button pin → D7 and the other → GND. Nothing goes to 3V3.
+- The firmware enables internal pull-ups on the encoder and shutter pins, so no external resistors are needed (with the KY-040 they are in parallel with the module's, which is fine). It counts one step per detent, at the rest position where both CLK and DT are high, which is how the KY-040 rests.
 
 ### Real-time clock (DS3231 module, optional)
 

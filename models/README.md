@@ -165,16 +165,16 @@ python3 models/tools/step_bbox.py "Seeed Studio XIAO-ESP32-S3-Sense.step" "Camer
 
 Ojo: según la wiki, las placas nuevas traen OV5640 u OV3660 con otro módulo; si cambia la cámara, revisar estas medidas. Pendiente: verificar con calibre en la placa real.
 
-### Encoder EC11
+### Encoder (KY-040 con un EC11)
 
-Medidas típicas (varían según el fabricante; no verificadas):
+El usuario usa el **módulo KY-040**: el EC11 soldado en una plaquita con los pines (CLK, DT, SW, +, GND) en un costado, que deja el encoder más alto que suelto. Medidas típicas (varían según el fabricante; no verificadas, medir con calibre antes de diseñar su soporte: agujeros de la placa, alto total y largo del eje):
 
 | Qué | Medida |
 |---|---|
 | Cuerpo | ~12 × 12, alto 6,5–7 sin el eje |
 | Rosca | M7 × 0,75, 5–7 de largo |
 | Eje | Ø6, en D o partido (moleteado), largo 15 / 20 / 25 |
-| Módulo KY-040 (opcional) | PCB ~32 × 19 |
+| Módulo KY-040 | PCB ~32 × 19, con agujero de montaje y una tira de 5 pines en un costado |
 
 Perilla imprimible para eje partido: [MakerWorld #2430821](https://makerworld.com/tr/models/2430821-ec11-encoder-knob-split-shaft).
 
