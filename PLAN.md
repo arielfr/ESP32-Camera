@@ -34,6 +34,7 @@
 - [ ] Portal → "WiFi settings": poner un password, reconectar con el password nuevo y verificar que la pantalla y el QR muestran los datos nuevos. Después, Settings → **Reset WiFi** → la red vuelve a `ESP32-Camera` abierta.
 - [ ] Hora: abrir el portal (el monitor serie muestra `[WIFI] Clock set from browser: …`), salir, sacar una foto y verificar con `exiftool` que `DateTimeOriginal` es la hora actual y que no hay `Artist`. Verificar que la fecha de modificación del archivo también es la actual.
 - [x] El video nuevo abre en VLC/MediaInfo sin el campo Artist (solo Software y Comment).
+- [ ] `camera.local` (punto 11): ver su lista "A verificar en la placa".
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
 - [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
@@ -341,3 +342,15 @@ Pedido del usuario: la fecha "pegada" como en las fotos de rollo (ejemplo: `8 22
 - [ ] Foto con DATE + un efecto por software (por ejemplo Old): la fecha queda naranja, sin el efecto encima.
 - [ ] Settings → Date Format: cambiar a DD MM y ver que el preview y la foto pasan a `29 11 '26`; que se recuerde tras reiniciar.
 - [ ] Con un JPEG que no entra en 512 KB se recomprime a calidad 60 (log), y la foto se guarda igual.
+
+## 13. Portal en `http://camera.local` — ✅ implementado (2026-11-30), compila sin warnings (junto con los puntos 11 y 12), sin probar en la placa
+- [x] Responder mDNS (`ESPmDNS`, incluido en Arduino-ESP32) con el nombre `WIFI_MDNS_HOST` (`shared.h`) y el servicio `_http._tcp` en el puerto 80. Arranca con el AP, se reinicia cuando el portal reinicia la red y se apaga al salir del modo WiFi (`startMdns()` en `wifi_server.cpp`).
+- [x] La pantalla de emparejamiento muestra `camera.local` en vez de la IP. **El QR del portal sigue llevando la IP**: funciona en cualquier celular, resuelva `.local` o no.
+- Decisión: no se agregó un `DNSServer` (portal cautivo) para los dispositivos sin mDNS; queda como opción si `camera.local` falla en Android.
+
+**A verificar en la placa**
+- [x] Compila sin errores ni warnings nuevos (`pio run -e ili9488`), 2026-12-01, al integrar `main` en `feat/ds3231-rtc`.
+- [ ] El monitor serie muestra `[WIFI] mDNS: http://camera.local` al entrar a WiFi Transfer.
+- [ ] `http://camera.local` abre el portal desde la Mac, el iPhone y un Android (Android viejo puede no resolver `.local`; ahí usar el QR o la IP).
+- [ ] Cambiar el password desde el portal, reconectar y verificar que `camera.local` sigue funcionando (el mDNS se reinicia con el AP).
+- [ ] Salir y volver a entrar a WiFi Transfer: `camera.local` sigue funcionando.

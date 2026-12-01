@@ -32,7 +32,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `gallery.cpp` | Galería (grilla y detalle), miniaturas guardadas en la SD (`/.thumbs`, se generan al sacar la foto; al borrar un archivo llamar a `thumbRemoveFile`), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
-| `wifi_server.cpp` | Modo AP (credenciales en NVS) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
+| `wifi_server.cpp` | Modo AP (credenciales en NVS), mDNS (`camera.local`) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
 | `qr_render.cpp` | Pantalla WiFi: QR `WIFI:` para unirse a la red + QR de la URL del portal, con los datos en texto. |
 | `sw_effects.cpp` | Efectos por software (Vignette, Grain, Pixel, Old, Scanlines, Light Leak, GB Camera) sobre RGB565: por frame en el preview y, en la foto HD, decodificar → efecto → recomprimir (`swEffectPhoto`, buffers reservados en el boot). Los tamaños se escalan con el ancho de la imagen. |
 | `date_stamp.cpp` | Fecha estilo cámara de rollo (7 segmentos naranjas, inclinados, con brillo) sobre RGB565 big-endian: la dibuja `taskDisplay` en el preview y `swEffectPhoto` en la foto HD antes de recomprimir. Botón DATE de la barra del viewfinder (`dateStampOn`, NVS `cam`/`dstamp`). |

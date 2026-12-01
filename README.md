@@ -289,9 +289,9 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - Select **WiFi Transfer** from the main menu (requires SD card)
 - The screen shows **two QR codes** side by side:
   1. **Join network:** a `WIFI:` QR code. iOS and Android offer a one-tap "Connect to WiFi" prompt, no password typing needed. The network name and password (or "Open network, no password") are written under it.
-  2. **Open portal:** a QR code with the portal URL, `http://192.168.4.1`, written below it.
+  2. **Open portal:** a QR code that opens the portal, with its friendly address, `camera.local`, written below it.
 - By default the network is `ESP32-Camera`, an **open network** (no password). **PC/laptop users** can also connect manually.
-- Browse to `http://192.168.4.1`: a tabbed interface with **Photos** and **Videos** tabs, each sorted **newest-first** with file count badges
+- Browse to `http://camera.local` (announced by mDNS; if your device doesn't resolve `.local` names, use `http://192.168.4.1`, which the QR code also opens): a tabbed interface with **Photos** and **Videos** tabs, each sorted **newest-first** with file count badges
 - Both photos and videos show thumbnail previews; video thumbnails come from the frame ~1.2 s into the clip
 - Downloads include a `Content-Length` header so the browser shows a progress bar
 - **Bulk delete:** tap **☑ Select**, check individual files, then **Delete Selected (N)** with a single confirmation
