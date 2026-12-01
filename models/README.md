@@ -76,7 +76,7 @@ Dos piezas, una delante de la otra:
   - **Profundidad:** la cara trasera de la XIAO está a z = 14,3 (queda 1,7 para los cables de sus pads); la batería acostada llega a z ≈ 12,9; la pantalla está a z = 25 con componentes de hasta 3, así que quedan ~4,4 entre la placa y la pantalla para soldaduras y cables. **No suma espesor:** la profundidad sigue en 25.
   - **Header de la pantalla:** sus 14 pines entran 8,38 en esta pieza (hasta z = 16,6, justo donde va la placa). Está centrado en un extremo corto; la placa de 70 termina a 16,3 de cada pared corta, así que no lo toca, quede la pantalla para el lado que quede. Esos 14 pines se cablean a la placa.
   - Vista previa con todo en su lugar (batería, módulos, XIAO, placa y la zona del header): `openscad -D 'part="layout"' models/camera_front.scad`.
-- **Interruptor de encendido** (deslizante de panel, tipo SS-12F15): en la pared corta del lado del cargador (X = 0 del modelo), entre el TP4056 y el DS3231, así el puerto de carga y el interruptor quedan del mismo costado. Va por dentro, con la chapa de las orejas apoyada en la pared, atornillado con dos M2 (agujeros de Ø2,4 en la pared, tuerca adentro), y la palanquita sale por una ranura de 6,8 × 2,6 (palanca + recorrido + juego). Centro a 29,5 del borde de abajo y a 9 de profundidad: por debajo del nivel de la placa de soldar y lejos del header de la pantalla, así que no suma espesor. Corta la batería (ver el README principal).
+- **Interruptor de encendido** (deslizante de panel, tipo SS-12F15): en la pared corta del lado del cargador (X = 0 del modelo), entre el TP4056 y el DS3231, así el puerto de carga y el interruptor quedan del mismo costado. Va por dentro, con la chapa de las orejas apoyada en la pared, atornillado con dos M2 (agujeros de Ø2,4 en la pared, tuerca adentro), y la palanquita sale por una ranura de 7,6 × 4,6 (la ventanita de la chapa del interruptor, 7 × 4, más 0,3 de juego por lado). Centro a 29,5 del borde de abajo y a 9 de profundidad: por debajo del nivel de la placa de soldar y lejos del header de la pantalla, así que no suma espesor. Corta la batería (ver el README principal).
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
 - **Pendiente:**
   - Acceso al USB-C.
@@ -119,8 +119,8 @@ Parámetros por defecto:
 | `post_d` / `post_edge` / `post_top_dx` | 4,5 / 1,0 / 7,0 | Postes: diámetro; distancia del borde de la placa; separación de los de arriba al centro del lente (con 6 quedaban a 0,05 de los postes de la traba) |
 | `screw_d` / `screw_len` | 1,8 / 8,0 | Agujero guía para M2 autorroscante |
 | `sw_body` / `sw_depth` | 11,0 × 6,8 / 8,0 | Interruptor: cuerpo (largo en el sentido del recorrido × ancho); hacia adentro de la pared, cuerpo 5 + terminales 3. El 11 y el 5 los midió el usuario; el ancho sale de la foto |
-| `sw_ear_pitch` / `sw_ear_len` / `sw_hole_d` | 15,0 / 20,0 / 2,4 | Orejas: distancia entre agujeros, largo total (de la foto, **medir**); agujero en la pared para M2 |
-| `sw_lever` / `sw_travel` / `sw_slot_fit` | 3,2 × 2,0 / 3,0 / 0,3 | Palanquita (de la foto y típico, **medir**), recorrido y juego en la ranura |
+| `sw_ear_pitch` / `sw_ear_len` / `sw_hole_d` | 15,0 / 20,0 / 2,4 | Orejas: distancia entre agujeros (medida por el usuario, ~15), largo total (de la foto); agujero en la pared para M2 |
+| `sw_window` / `sw_slot_fit` | 7,0 × 4,0 / 0,3 | Ventanita de la chapa del interruptor por donde se mueve la palanquita (medida por el usuario: largo en el sentido del recorrido × alto); la ranura de la caja es eso más el juego |
 | `sw_y` / `sw_z` | 29,5 / 9,0 | Centro del interruptor: a lo largo de la pared, desde el borde de abajo; profundidad desde el frente |
 | `hdr_keepout` / `tft_back_parts` | 5,0 / 3,0 | Margen mínimo con la tira de pines de la pantalla; altura de los componentes de atrás de la pantalla |
 
@@ -206,5 +206,5 @@ Pulsador táctil de 6 × 6, altura 4,3–13 según el modelo. Botón imprimible 
 | Batería LiPo 103450 (2500 mAh) | Medida por el usuario: 54 × 29 × 10. La celda 103450 es nominalmente 50 × **34** × 10 (máx. 10,8–10,9); los 54 incluyen la plaquita de protección. El ancho de 29 no coincide con el nominal: **volver a medirlo**. El diseño usa 54 × 34 × 10,9 |
 | Cargador TP4056 USB-C con protección | Medido por el usuario: 30 (con el USB-C que sobresale) × 17 × 3. Las fichas dan 28–29 × 17 × 4,3 con el conector; el diseño usa 4,5 de alto |
 | Placa perforada | 70 × 50 × 1,6, con 4 agujeros en las esquinas (no se usan) |
-| Interruptor deslizante de panel (tipo SS-12F15, 1P2T) | Cuerpo 11 × 5 sin los terminales (medido por el usuario). Orejas con agujeros a ~15 entre centros, palanquita ~3,2 de ancho (estimados de la foto: **medir**). No se encontró plano oficial |
+| Interruptor deslizante de panel (tipo SS-12F15, 1P2T) | Cuerpo 11 × 5 sin los terminales (medido por el usuario). Orejas con agujeros a ~15 entre centros; ventanita de la chapa 7 × 4 (medidos por el usuario). No se encontró plano oficial |
 | Insertos M3 de calor | Típicos: diámetro exterior 4,6–5,0, largo 4 / 5,7; agujero 4,0–4,2 |

@@ -103,16 +103,16 @@ tft_back_parts = 3.0;         // tallest SMD part on the display PCB back
 
 /* ---------------- Power switch ---------------- */
 // Panel-mount mini slide switch (SS-12F15 style, no official drawing found).
-// From the user's measurements (body 11 x 5) and photos (the rest): measure
-// the ears and the lever with calipers and adjust.
+// Measured by the user: body 11 x 5, ear holes ~15 apart, and the window in
+// the switch's metal plate the lever moves in (7 x 4). The case slot copies
+// that window plus play, so the lever never rubs whatever its travel.
 sw_body      = [11.0, 6.8];   // body: length along the lever travel x width
 sw_depth     = 5.0 + 3.0;     // body + solder lugs, inwards from the wall
 sw_ear_pitch = 15.0;          // ear hole centre to centre (along the body length)
-sw_ear_len   = 20.0;          // ear plate end to end
+sw_ear_len   = 20.0;          // ear plate end to end (from the photo)
 sw_hole_d    = 2.4;           // through the wall, for M2 screws (nut inside)
-sw_lever     = [3.2, 2.0];    // lever: along the travel x across
-sw_travel    = 3.0;           // lever travel between ON and OFF
-sw_slot_fit  = 0.3;           // play around the lever in the slot
+sw_window    = [7.0, 4.0];    // window in the switch plate: along the travel x across
+sw_slot_fit  = 0.3;           // play on each side of the window
 sw_y         = 29.5;          // switch centre along the wall (model Y, from the bottom outer edge)
 sw_z         = 9.0;           // switch centre depth (model Z, from the front face)
 
@@ -232,7 +232,9 @@ for (p = pcb_posts_xy) {
 }
 assert(pcb_posts_xy[0][1] + post_d / 2 < lens_c[1] + board_rel[1] - fit - 0.5, "bottom post reaches the XIAO's bottom end");
 // Power switch
-sw_slot = [sw_lever[0] + sw_travel + 2 * sw_slot_fit, sw_lever[1] + 2 * sw_slot_fit];
+sw_slot = sw_window + [2 * sw_slot_fit, 2 * sw_slot_fit];
+assert(sw_slot[0] / 2 < sw_ear_pitch / 2 - sw_hole_d / 2 - 1, "power switch slot runs into its screw holes");
+assert(sw_slot[1] < sw_body[1], "power switch slot taller than the switch body");
 assert(sw_y - sw_ear_len / 2 > case_wall + 1 && sw_y + sw_ear_len / 2 < case_outer[1] - case_wall - 1,
        "power switch ears run into the corners");
 assert(sw_z - sw_body[1] / 2 > plate_t + 0.5, "power switch body runs into the front plate");
@@ -413,7 +415,7 @@ else if (part == "layout") {
     color("black") {
         translate([case_wall, sw_y - sw_ear_len / 2, sw_z - 2.2]) cube([0.5, sw_ear_len, 4.4]);
         translate([case_wall + 0.5, sw_y - sw_body[0] / 2, sw_z - sw_body[1] / 2]) cube([sw_depth - 0.5, sw_body[0], sw_body[1]]);
-        translate([-1.5, sw_y - sw_travel / 2 - sw_lever[0] / 2, sw_z - sw_lever[1] / 2]) cube([case_wall + 1.5, sw_lever[0], sw_lever[1]]);
+        translate([-1.5, sw_y - sw_window[0] / 2, sw_z - sw_window[1] / 2]) cube([case_wall + 1.5, 3.0, sw_window[1] - 0.4]);  // lever at one end
     }
     // Solder board
     color("green", 0.55) pcb_board_preview();
