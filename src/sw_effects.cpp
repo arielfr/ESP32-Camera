@@ -223,8 +223,8 @@ static uint8_t encoderQuality(int sensorQ) {
 static constexpr uint8_t ENCODER_RETRY_QUALITY = 60;   // when the first try does not fit
 
 bool swEffectPhoto(const uint8_t *jpg, size_t len, uint8_t flags, int sensorQuality,
-                   const uint8_t **out, size_t *outLen) {
-  if (!flags || !photoRgb || !photoJpg) return false;
+                   const char *stamp, const uint8_t **out, size_t *outLen) {
+  if ((!flags && !stamp) || !photoRgb || !photoJpg) return false;
   const uint32_t t0 = millis();
   int w = 0, h = 0;
   if (!jpegDecodeFull(jpg, len, photoRgb, (size_t)PHOTO_MAX_W * PHOTO_MAX_H, w, h)) {
@@ -232,7 +232,8 @@ bool swEffectPhoto(const uint8_t *jpg, size_t len, uint8_t flags, int sensorQual
     return false;
   }
   const uint32_t t1 = millis();
-  swEffectApply(photoRgb, w, h, 0, h, flags);
+  if (flags) swEffectApply(photoRgb, w, h, 0, h, flags);
+  if (stamp) dateStampDraw(photoRgb, w, h, stamp);   // after the effect: the date stays orange
   const uint32_t t2 = millis();
   auto encode = [&](uint8_t q) {
     photoJpgLen = 0;

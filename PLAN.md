@@ -38,6 +38,7 @@
 - [ ] Seguridad: `http://192.168.4.1/api/download?file=../x.jpg` o `?file=sub/x.jpg` → 400.
 - [x] El arranque ya no muestra `github/barkinsarikartal`.
 - [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
+- [ ] **DS3231 y LED flash quitado (punto 11, 2026-11-29):** cablear el módulo y seguir su lista "A verificar en la placa".
 - [ ] Arreglos de la revisión del punto 10 (2026-11-28): ver su lista "A verificar en la placa".
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
@@ -204,7 +205,7 @@ Puerto 80. No tiene autenticación aparte del password de la red.
 ## 7. Otros temas detectados
 - [x] README: decía `/pic_N.jpg` pero el código usa `/hd_pic_N.jpg`, y faltaba `exif_writer.cpp` en la tabla. Corregido, y ya documenta el WiFi configurable y la hora. El 2026-11-28 se reescribió con la pantalla nueva, el touch y el cableado en tablas (sección "Wiring").
 - [x] Hora desde el celular: al abrir el portal, el navegador manda su hora local a `POST /api/time` → `settimeofday()` (TZ en UTC = hora local de pared). El EXIF usa esa hora si es válida (posterior a 2024) y, si no, la fecha de compilación. Se pierde al apagar (no hay RTC).
-- [ ] (Mejora) **Mantener la fecha y hora al apagar.** Opciones evaluadas:
+- [x] (Mejora) **Mantener la fecha y hora al apagar** → implementado con un DS3231 (punto 11). Opciones que se evaluaron:
   - **Módulo RTC con pila (DS3231 o PCF8563 + CR2032) por I²C: la solución real.** Mantiene la hora años sin batería; se setea al sincronizar desde el portal. Necesita 2 GPIO (SDA/SCL) y hoy están los 11 ocupados: hay que decidir cuáles liberar (candidato: el LED flash en GPIO 4 + otro). El I²C de la cámara (SCCB) no sale a pines accesibles.
   - Complemento barato: guardar la última hora conocida en NVS y restaurarla al arrancar (no avanza mientras está apagada, pero evita fechas de 1970 / de compilación).
   - Alternativas descartadas por ahora: "apagado" por software con deep sleep (el reloj interno deriva minutos por día y gasta batería); NTP conectándose al WiFi de casa (solo funciona donde haya red conocida).
@@ -298,13 +299,57 @@ La prueba por serie usó una entrada de comandos temporal (shutter, encoder, toq
 - `deinitMicrophone()` no está sincronizado con el recorder.
 - Si el stop tarda, quedan frames viejos en `recFrameQueue`.
 
-## 11. Portal en `http://camera.local` — ✅ implementado (2026-11-30), sin compilar ni probar en la placa
+## 11. RTC DS3231 y fecha/hora desde Settings — ✅ implementado (2026-11-29), compila sin warnings, sin probar en la placa
+Rama `feat/ds3231-rtc`.
+
+**Decisiones (con el usuario):**
+- No quedan GPIO libres. **SDA → GPIO 4** (se quitó el LED flash: no le interesaba) y **SCL → GPIO 5, compartido con el shutter.** Se descartó GPIO 0 (pad del botón BOOT): el usuario no quiere soldar sobre la placa.
+- Por qué el shutter sirve como SCL: un botón solo baja SCL, y sin una condición START (SDA bajando con SCL alto) el DS3231 lo ignora. No se puede compartir con el SPI (los pull-ups de 4,7 kΩ degradan los 40 MHz), con los CS (generan START) ni con el encoder A/B (en cuadratura podrían armar una escritura).
+- El bus se abre solo al arrancar (antes de crear las tareas) y al poner la hora (portal o Settings). `rtcBusActive` hace que `taskInput` ignore el shutter mientras tanto.
+- Sin librería: `Wire` directo (7 registros BCD). Si el flag OSF está en 1 (pila agotada o nunca seteado), la hora se descarta.
+- Módulo previsto: ZS-042 (38 × 22 × 14 mm). A 3,3 V su circuito de carga casi no carga la pila, pero conviene sacar la resistencia `201` (200 Ω) si se usa una CR2032.
+- La batería LiPo (TP4056 + interruptor, sin GPIO) no entra en esta rama.
+- El encoder del usuario es un **KY-040** (2026-11-30): el firmware no cambia (cuenta un paso por detent, en reposo con CLK y DT en alto). Su `+` va a **3V3**, nunca a 5 V. README, diagrama y `models/README.md` lo muestran así.
+
+**Implementado:**
+- `src/rtc.cpp` (nuevo): `rtcInitAtBoot()`, `clockSet()` (reloj del sistema + DS3231), `clockIsValid()`, `clockMakeTime()`.
+- `/api/time` del portal ahora también escribe el DS3231.
+- Settings → **Date & Time** (id 17, en la fila que era Flashlight): muestra la fecha y abre un editor (día / mes / año, hora : minuto) con − / + y OK. Encoder: girar = cambiar, click = siguiente campo, click en Minute = guardar. El shutter vuelve al viewfinder.
+- Se quitó todo el código del LED flash (id 11 retirado; la clave NVS `flash` queda sin uso). El self-timer mantiene su segundo por dígito, sin el parpadeo.
+- README: tabla de pines, cableado del DS3231 y diagrama `images/wiring.svg`.
+
+**A verificar en la placa:**
+- [ ] Sin el módulo: arranca normal, el log dice `[RTC] No DS3231 found…` y Settings → Date & Time avisa "No RTC module found".
+- [ ] Con el módulo nuevo (OSF en 1): log `[RTC] DS3231 found, but its time is not set…`; la fila dice "Not set".
+- [ ] Poner la hora desde Settings (touch y encoder), apagar, esperar un rato, prender: log `[RTC] DS3231 found, clock set to …` con la hora correcta.
+- [ ] Abrir el portal: el log muestra `[WIFI] Clock set from browser` y `[RTC] DS3231 set to …`.
+- [ ] Sacar una foto y verificar `DateTimeOriginal` con `exiftool`.
+- [ ] **Shutter compartido:** foto, grabar (mantener) y salida de emergencia desde menús funcionan igual que antes. Apretar el shutter muchas veces no cambia la hora del RTC.
+- [ ] Prender con el shutter apretado: arranca (puede quedar sin hora en ese arranque, sin colgarse).
+- [ ] Self-timer: la cuenta sigue durando 1 s por dígito.
+
+## 12. Fecha estampada en la foto — ✅ implementado (2026-11-29), compila sin warnings, sin probar en la placa
+Pedido del usuario: la fecha "pegada" como en las fotos de rollo (ejemplo: `8 22 '94` naranja).
+- **Decisiones:** abajo a la derecha; formato mes, día y año corto (`11 29 '26`, sin ceros a la izquierda); botón **DATE** en la barra del viewfinder (GRID / TMR / DATE / FX, zonas de toque de ≥ 60 px), NVS `cam`/`dstamp`. Sin hora válida no se estampa (el preview muestra `-- -- '--`). El timelapse no se estampa (3–5 s por foto no entran en intervalos de 5 s).
+- **Costo:** la foto se decodifica, se le dibuja la fecha y se recomprime (el mismo camino que los efectos por software, `swEffectPhoto`): ~3–5 s más y un archivo más grande. Con un efecto por software se hace en la misma pasada.
+- **Settings → Date Format** (id 18, NVS `datefmt`, debajo de Date & Time): **MM DD** (por defecto) o **DD MM**. El año siempre va al final. `SETTINGS_COUNT` pasó a 16.
+- `src/date_stamp.cpp` (nuevo): dígitos de 7 segmentos, inclinados 18 %, núcleo naranja claro y dos capas de halo; el tamaño se escala con el ancho (preview 320 px, foto 1280 px). Se verificó el dibujo con una simulación en la PC.
+
+**A verificar en la placa:**
+- [ ] DATE prende y apaga, se recuerda tras reiniciar y los 4 botones de la barra responden bien al dedo.
+- [ ] Preview: la fecha se ve abajo a la derecha; sin hora, `-- -- '--`.
+- [ ] Foto con DATE: la fecha queda en el mismo lugar que en el preview; tiempo de guardado y tamaño (log `[FX] Photo …`). Que abra en la galería, el portal y el slideshow.
+- [ ] Foto con DATE + un efecto por software (por ejemplo Old): la fecha queda naranja, sin el efecto encima.
+- [ ] Settings → Date Format: cambiar a DD MM y ver que el preview y la foto pasan a `29 11 '26`; que se recuerde tras reiniciar.
+- [ ] Con un JPEG que no entra en 512 KB se recomprime a calidad 60 (log), y la foto se guarda igual.
+
+## 13. Portal en `http://camera.local` — ✅ implementado (2026-11-30), compila sin warnings (junto con los puntos 11 y 12), sin probar en la placa
 - [x] Responder mDNS (`ESPmDNS`, incluido en Arduino-ESP32) con el nombre `WIFI_MDNS_HOST` (`shared.h`) y el servicio `_http._tcp` en el puerto 80. Arranca con el AP, se reinicia cuando el portal reinicia la red y se apaga al salir del modo WiFi (`startMdns()` en `wifi_server.cpp`).
 - [x] La pantalla de emparejamiento muestra `camera.local` en vez de la IP. **El QR del portal sigue llevando la IP**: funciona en cualquier celular, resuelva `.local` o no.
 - Decisión: no se agregó un `DNSServer` (portal cautivo) para los dispositivos sin mDNS; queda como opción si `camera.local` falla en Android.
 
 **A verificar en la placa**
-- [ ] Compila sin errores ni warnings nuevos (`pio run -e ili9488`).
+- [x] Compila sin errores ni warnings nuevos (`pio run -e ili9488`), 2026-12-01, al integrar `main` en `feat/ds3231-rtc`.
 - [ ] El monitor serie muestra `[WIFI] mDNS: http://camera.local` al entrar a WiFi Transfer.
 - [ ] `http://camera.local` abre el portal desde la Mac, el iPhone y un Android (Android viejo puede no resolver `.local`; ahí usar el QR o la IP).
 - [ ] Cambiar el password desde el portal, reconectar y verificar que `camera.local` sigue funcionando (el mDNS se reinicia con el AP).

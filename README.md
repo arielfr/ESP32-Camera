@@ -10,12 +10,13 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **Video Recording with Audio** — MJPEG video at 480×320, 10 FPS, with 16 kHz mono PCM audio via the built-in PDM microphone, saved as `.avi`
 - **Live Viewfinder** — Real-time 320×240 RGB565 camera preview (~14.8 FPS) next to a column of touch buttons (shutter, MENU) on the 480×320 TFT
 - **Main Menu** — Touch / encoder main menu with Gallery, WiFi Transfer, Camera Settings, Timelapse and Slideshow (the header back button returns to the viewfinder)
-- **Camera Settings** — On-device configuration of 15 parameters (brightness, contrast, saturation, AE level, white balance, mirror, flip, photo quality, timelapse interval, recording duration limit, flashlight toggle, file counter reset, slideshow interval, WiFi reset, touch calibration) with NVS persistence; the image effect and the self-timer are set from the viewfinder
-- **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT; LED blinks slowly then rapidly in the last second; cancel anytime with the shutter or a tap
+- **Camera Settings** — On-device configuration of 16 parameters (brightness, contrast, saturation, AE level, white balance, mirror, flip, photo quality, timelapse interval, recording duration limit, date & time, date stamp format, file counter reset, slideshow interval, WiFi reset, touch calibration) with NVS persistence; the image effect and the self-timer are set from the viewfinder
+- **Self-Timer** — Configurable countdown (3 / 5 / 10 s) before photo capture; large digit on TFT (red in the last second); cancel anytime with the shutter or a tap
 - **Timelapse Mode** — Periodic HD photo capture at configurable intervals (5s–10min); TFT shows countdown, photo count, elapsed time; pause/resume/stop via touch or encoder
 - **Slideshow Mode** — Auto-advance full-screen photo slideshow from the main menu; configurable interval (3 / 5 / 10 s); pause/resume (tap or encoder click), swipe for next/previous, exit with the back button or encoder long press, emergency exit (shutter)
 - **Recording Duration Limit** — Configurable auto-stop for video recording (30 s–15 min, or off; recordings always stop at ~15 min)
-- **LED Flashlight & Recording Indicator** — General-purpose LED flashlight that also acts as a 1 Hz blinking recording indicator or continuous video light; also blinks as self-timer cue
+- **Date Stamp** — Optional film-camera style date (orange 7-segment digits) burned into the corner of each photo, toggled with the viewfinder's DATE button
+- **Real-Time Clock** — A DS3231 module with a coin cell keeps the date and time while the camera is off, so photos always get the right EXIF date. Set it from **Settings → Date & Time** or by opening the WiFi portal
 - **FPS Counter & SD Status** — Frame rate and SD card health in the viewfinder's button column
 - **WiFi File Server** — AP mode with a tabbed HTML file manager (Photos / Videos tabs with file count badges, sorted newest-first); download with browser progress bar, preview, delete individual files, **bulk-select and delete multiple files**, or **delete all** photos/videos in one tap; video thumbnail support; **two QR codes** on the TFT: one joins the network, the other opens the portal; configurable network name and password from the portal; clock sync from the browser for EXIF dates
 - **On-Device Gallery** — Browse photos and videos in a **4×3 thumbnail grid** (12 items per page); tap (or encoder click) to open a detail view; video thumbnails show a play icon overlay; Prev / Next buttons and a page indicator
@@ -35,9 +36,9 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 |---|---|
 | Microcontroller | Seeed Studio XIAO ESP32-S3 Sense (OV2640 camera, PDM microphone and microSD slot on the expansion board) |
 | Display | 3.5" TFT LCD, ILI9488, 320×480 native (used in landscape, 480×320), SPI, with XPT2046 resistive touch (Hosyond / MSP3520 style, 14-pin module) |
-| Rotary encoder | EC11 with push button (a KY-040 module also works) |
+| Rotary encoder | KY-040 module (an EC11 with push button on a small board with pull-ups). A bare EC11 also works |
 | Shutter button | 1× tactile button |
-| Flashlight LED | White LED with a 100 Ω series resistor (also the recording indicator and self-timer cue) |
+| Real-time clock | DS3231 module (e.g. ZS-042) with a CR2032 coin cell. Optional: without it the clock is lost at power-off |
 | Storage | microSD card, FAT32 formatted, in the XIAO Sense slot |
 | Power | 3.7 V Li-ion battery or USB-C |
 
@@ -48,6 +49,24 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 This is the single reference for all connections. The original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository ([barkinsarikartal/ESP32-Camera](https://github.com/barkinsarikartal/ESP32-Camera)). Display-specific code is all in `src/display_config.h`; pins are defined in `src/display_config.h` (TFT, touch) and `src/shared.h` (everything else).
 
 The **XIAO label** is what is printed on the board; the GPIO number is what the firmware uses.
+
+![Wiring diagram](images/wiring.svg)
+
+Pin usage at a glance: all 11 XIAO pins are used, and no pad on the board has to be soldered.
+
+| XIAO label | GPIO | Used by |
+|---|---|---|
+| D0 | 1 | TFT CS |
+| D1 | 2 | TFT DC |
+| D2 | 3 | Touch CS |
+| D3 | 4 | DS3231 SDA |
+| D4 | 5 | Shutter button **and** DS3231 SCL (shared) |
+| D5 | 6 | Encoder A |
+| D6 | 43 | Encoder B |
+| D7 | 44 | Encoder push button |
+| D8 | 7 | SPI SCK (TFT, touch, SD) |
+| D9 | 8 | SPI MISO (touch, SD) |
+| D10 | 9 | SPI MOSI (TFT, touch, SD) |
 
 ### TFT (ILI9488 module)
 
@@ -75,19 +94,39 @@ The **XIAO label** is what is printed on the board; the GPIO number is what the 
 
 The module's own SD slot (`SD_*` pins) is **not connected**: photos and videos go to the XIAO Sense microSD slot.
 
-### Buttons, encoder and LED
+### Buttons and encoder
 
 | Part | Connection | XIAO label | GPIO |
 |---|---|---|---|
 | Shutter button | one leg to the pin, the other to GND | D4 | 5 |
-| Encoder CLK (A) | EC11 pin A | D5 | 6 |
-| Encoder DT (B) | EC11 pin B | D6 | 43 |
-| Encoder C (common) | GND | GND | - |
-| Encoder SW (push button) | one side to the pin, the other to GND | D7 | 44 |
-| KY-040 module `+` | only if you use the KY-040 module | 3V3 | - |
-| Flashlight LED | pin → 100 Ω → LED anode, cathode → GND | D3 | 4 |
+| Encoder (KY-040) CLK | | D5 | 6 |
+| Encoder (KY-040) DT | | D6 | 43 |
+| Encoder (KY-040) SW | push button | D7 | 44 |
+| Encoder (KY-040) `+` | **3V3, never 5 V** | 3V3 | - |
+| Encoder (KY-040) GND | | GND | - |
 
-The firmware enables internal pull-ups on the encoder and shutter pins, so no external resistors are needed.
+- **KY-040 `+` goes to 3V3:** it powers the module's pull-up resistors on CLK and DT. On 5 V they would put 5 V into the ESP32 pins, which only take 3.3 V.
+- If turning the knob moves the selection the wrong way, swap the CLK and DT wires (no code change).
+- The module's GND pin is both the encoder common and the other side of the push button.
+- **Bare EC11 instead of the module:** A → D5, B → D6, C (middle pin) → GND, one push-button pin → D7 and the other → GND. Nothing goes to 3V3.
+- The firmware enables internal pull-ups on the encoder and shutter pins, so no external resistors are needed (with the KY-040 they are in parallel with the module's, which is fine). It counts one step per detent, at the rest position where both CLK and DT are high, which is how the KY-040 rests.
+
+### Real-time clock (DS3231 module, optional)
+
+| Module pin | XIAO label | GPIO | Note |
+|---|---|---|---|
+| VCC | 3V3 | - | |
+| GND | GND | - | |
+| SDA | D3 | 4 | |
+| SCL | D4 | 5 | **Same pin as the shutter button:** solder both to D4 |
+| 32K, SQW | not connected | - | |
+
+- **Why SCL shares the shutter pin:** there are no free pins left. The I²C bus is only used for a few milliseconds at boot and when the clock is set, and the firmware ignores the shutter meanwhile. Pressing the shutter only pulls SCL low, which the DS3231 ignores (it only listens after an I²C START, which needs SDA to change), so the button can never change the time.
+- The module already has the I²C pull-up resistors; nothing else is needed.
+- **ZS-042 modules have a coin-cell charging circuit** (a 200 Ω resistor marked `201` next to a diode). At 3.3 V it barely charges, but a normal CR2032 is not rechargeable: remove that resistor to be safe, or use an LIR2032.
+- The module's power LED only draws current while the camera is on; removing it is optional.
+- The EEPROM on the module (AT24C32, address 0x57) is not used.
+- Without the module everything works, but the clock is lost when the camera is powered off.
 
 ### Built into the XIAO ESP32-S3 Sense (no wiring)
 
@@ -124,9 +163,9 @@ The bezel frames the glass and the module PCB sits behind it, inside the perimet
 
 | File | Description |
 |---|---|
-| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a cradle for the XIAO and a hole for the lens only |
+| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and a slot and two M2 holes for the power switch on the charger's side wall, and three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker. `-D 'part="layout"'` previews everything in place |
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
-| [`camera_lens.stl`](models/camera_lens.stl) | Retro film-camera style lens trim (knurled ring and stepped cone), a separate part glued into a seat in the front; can be printed in another colour |
+| [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
 
 The bezel goes at the back and the front at the front; they meet rim to rim (no fasteners between them yet). Both include [`case_common.scad`](models/case_common.scad), the shared outline.
 
@@ -174,7 +213,8 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 ### Viewfinder
 - The 320×240 live preview is on the left. The column on the right shows FPS, SD status with the card size (`SD 64GB` / `NO SD` / `SD FULL`), plus the round **shutter** button and the **MENU** button.
 - Above the preview: **photos left** on the card on the left (estimated from the free space, the current Photo Quality and the card's cluster size; orange below 20) and **video time left** on the right, after a red dot (from the bitrate of the last recording, ~135 KB/s before the first one; orange below 5 min).
-- Below the preview: **GRID** toggles a rule-of-thirds overlay, **TMR** cycles the self-timer (Off, 3, 5, 10 s; it shows "TMR" when off and the seconds when on) and the third button cycles the image effect (it shows "FX: None" when off and the effect name when on). Sensor effects: None, Neg, Gray, Sepia. Software effects: Vignette, Grain, Pixel, Old (sepia + vignette + grain), Scanlines, Light Leak and GB Camera (1-bit ordered dither). Effects apply to the preview and photos; videos are always recorded without them. A photo with a software effect takes ~3–8 s more to save (it is decoded, processed and re-encoded) and is several times bigger (up to ~500 KB). All three are remembered. Their tap zones reach a little into the bottom of the preview.
+- Below the preview: **GRID** toggles a rule-of-thirds overlay, **TMR** cycles the self-timer (Off, 3, 5, 10 s; it shows "TMR" when off and the seconds when on), **DATE** toggles the date stamp (see below) and the last button cycles the image effect (it shows "FX: None" when off and the effect name when on). Sensor effects: None, Neg, Gray, Sepia. Software effects: Vignette, Grain, Pixel, Old (sepia + vignette + grain), Scanlines, Light Leak and GB Camera (1-bit ordered dither). Effects apply to the preview and photos; videos are always recorded without them. A photo with a software effect takes ~3–8 s more to save (it is decoded, processed and re-encoded) and is several times bigger (up to ~500 KB). All four are remembered. Their tap zones reach a little into the bottom of the preview.
+- **Date stamp (DATE):** burns the date into the bottom-right corner of each photo, like 90s film cameras: orange slanted 7-segment digits with a soft glow, as month, day and two-digit year (`11 29 '26`), or day first with **Settings → Date Format** (`29 11 '26`). The preview shows it where it will appear. It needs the clock to be set (DS3231, **Settings → Date & Time** or the portal): until then the preview shows `-- -- '--` and photos are saved without it. Like a software effect, the photo is decoded, stamped and re-encoded, so it takes ~3–5 s more to save and is bigger. Timelapse photos are never stamped.
 - Touching the rest of the preview does nothing, so photos are never taken by accident.
 - **Encoder turn** = next / previous image effect (like FX).
 - **Encoder click** = MENU button = open the main menu.
@@ -189,7 +229,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 ### Recording Video
 - **Long press** (> 1 s) of the shutter button, or **hold** the on-screen shutter for 1 s, to start
 - Records MJPEG (480×320) + PCM audio to `/vid_N.avi`, paced at 10 FPS
-- While recording, the preview shrinks to 240×160 and is refreshed for 1 of every 3 frames so the SD card gets the shared SPI bus. The elapsed time (HH:MM:SS) with a blinking red dot shows under the preview, the on-screen shutter becomes a red stop square, and MENU is inactive. The LED blinks at 1 Hz (or stays on as a video light if Flashlight is enabled)
+- While recording, the preview shrinks to 240×160 and is refreshed for 1 of every 3 frames so the SD card gets the shared SPI bus. The elapsed time (HH:MM:SS) with a blinking red dot shows under the preview, the on-screen shutter becomes a red stop square, and MENU is inactive
 - **Press the shutter again** (or tap the red square) to stop; minimum 2 s of recording. The screen then shows "VIDEO SAVED #N"
 
 ### SD Card Status
@@ -217,17 +257,18 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - Select **Settings** from the main menu. The list shows 4 rows at a time; use the **▲ / ▼** buttons or swipe up / down to scroll a page (encoder: turn).
 - **Tap a row** (encoder: click) to edit it. The row turns yellow with large **−** / **+** buttons (encoder: turn). **OK** in the header, a tap on the row name, or an encoder click confirms and saves to NVS. **<** or a long press cancels the edit and restores the saved value.
 - Leaving the list with **<** or a long press (when not editing) saves and returns to the main menu.
-- The 15 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Flashlight, Reset Counter, Slide Interval, Reset WiFi, Touch Calib (Effect and Self Timer are the FX and TMR buttons of the viewfinder)
+- The 16 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Date & Time, Date Format, Reset Counter, Slide Interval, Reset WiFi, Touch Calib (Effect and Self Timer are the FX and TMR buttons of the viewfinder)
 - **Photo Quality:** Normal / High / Best (default Best). Applies to every photo (shutter and timelapse). Measured HD photo sizes: Normal ~30 KB, High ~37 KB, Best ~59 KB, all saved in ~0.15 s. Video uses a fixed JPEG quality (12).
 - **TL Interval:** 5, 10, 15, 30 s, 1, 2, 5, 10 min. **Rec Limit:** off, 30 s, 1, 2, 5, 10, 15 min (even when off, a recording stops by itself at ~15 min, when the AVI index tables are full). **Slide Interval:** 3, 5, 10 s.
 - **Reset Counter:** resets the photo and video file counters in NVS to 0, with a two-step confirm (No / YES). Afterwards a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera skips existing filenames automatically, but the gallery order will be wrong until the SD is clean).
 - **Reset WiFi:** restores the default network (`ESP32-Camera`, open), with the same No / YES confirm.
+- **Date & Time:** the row shows the current date and time ("Not set" if it was never set). Tap it (encoder: click) to open the editor: day / month / year and hour : minute. Tap a field and use **−** / **+**, then **OK** in the header to save (seconds start at 0). With the encoder: turn to change the field, click to go to the next one, and click on Minute to save. **<**, a long press or the shutter cancels. The time is saved in the DS3231; without the module it lasts until power-off.
+- **Date Format:** order of the date stamp: **MM DD** (month first, `11 29 '26`, the default, like 90s cameras) or **DD MM** (day first, `29 11 '26`). The year always goes last, as two digits.
 - **Touch Calib:** starts the four-point calibration immediately. Cancel with a long encoder press; it also times out after 20 s without a touch.
 
 ### Self-Timer
 - Tap **TMR** under the viewfinder: Off → 3 s → 5 s → 10 s (default: Off; remembered)
-- Press the shutter (or tap the on-screen shutter): the screen shows a large countdown digit (red in the last second) with LED blink cues
-- The LED blinks slowly until the last second, then rapidly (classic camera cue)
+- Press the shutter (or tap the on-screen shutter): the screen shows a large countdown digit (red in the last second)
 - **Tap anywhere or press the shutter** to cancel
 - At 0 the screen shows "CLICK!" and the photo is taken through the normal HD capture path
 
@@ -256,7 +297,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - **Bulk delete:** tap **☑ Select**, check individual files, then **Delete Selected (N)** with a single confirmation
 - **Delete all:** tap **⚠ Delete All** to remove every file in the current tab with one confirmation
 - **WiFi settings** (collapsible section at the bottom of the page): change the network name (1–32 characters) and set a password (8–63 characters, or empty for an open network). They are saved in NVS; after saving, the network restarts and you have to reconnect. **Settings → Reset WiFi** on the camera restores the defaults
-- **Clock sync:** opening the page sends the phone/PC time to the camera. Until it is powered off (there is no RTC), photos get that date in EXIF and files get it as their modification time. Before syncing, EXIF uses the firmware build date
+- **Clock sync:** opening the page sends the phone/PC time to the camera and saves it in the DS3231 (if fitted), so it also keeps the clock up to date. Photos get that date in EXIF and files get it as their modification time. If the clock was never set, EXIF uses the firmware build date
 - The API only accepts root-level `.jpg` / `.avi` file names (no paths)
 - Exit with the header **<** button (encoder click or long press). You return to the main menu. The touch panel ignores other taps here so a stray touch does not drop the connection.
 
@@ -274,7 +315,8 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 | `avi_writer.cpp` | AVI file creation: startAVI, writeAVIFrameFromBuf, writeAVIAudioChunk, endAVI |
 | `wifi_server.cpp` | WiFi AP (credentials in NVS) + async web server with tabbed HTML file manager, WiFi settings and clock sync |
 | `gallery.cpp` | On-device gallery: photo/video browsing, thumbnails, AVI frame extraction, video playback, slideshow |
-| `settings.cpp` | Camera settings: NVS load/save, applySettings, settings & main menu UI |
+| `settings.cpp` | Camera settings: NVS load/save, applySettings, settings & main menu UI, Date & Time editor |
+| `rtc.cpp` | DS3231 real-time clock on I²C (SCL shared with the shutter): sets the system clock at boot, saved when the clock is set |
 | `qr_render.cpp` | WiFi pairing screen: two QR codes (join network, open portal) and their text |
 | `exif_writer.cpp` | EXIF APP1 block built at boot and injected into every JPEG (date patched from the system clock when set) |
 

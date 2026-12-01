@@ -26,7 +26,7 @@ volatile AppState appState = STATE_IDLE;
 EventGroupHandle_t appEvents;
 QueueHandle_t inputEventQueue = NULL;
 SDStatus globalSDState = {false, false, "NO CARD"};
-CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 0, 5 };
+CameraSettings camSettings = { 1, 0, 2, 0, 0, 0, 1, 1, 12, 10, 0, 0, 5, 0 };
 camera_config_t config;
 int pictureNumber = 0;
 TaskHandle_t sdMonitorHandle = NULL;
@@ -144,10 +144,9 @@ void setup() {
   // Boot button (GPIO 0) no longer used — mirror and WiFi are in encoder menu.
   pinMode(SHUTTER_BTN_PIN_2, INPUT_PULLUP);
 
-  // LED flashlight output (GPIO4). Always starts OFF — the LED only activates
-  // during photo capture or video recording, never in idle or menus.
-  pinMode(LED_FLASHLIGHT_PIN, OUTPUT);
-  digitalWrite(LED_FLASHLIGHT_PIN, LOW);
+  // DS3231: set the system clock before any task runs (the shutter shares SCL
+  // and is not polled yet). Leaves the shutter pin as INPUT_PULLUP.
+  rtcInitAtBoot();
 
   // Touch controller deselected before anything uses the SPI bus: a floating
   // T_CS could make the XPT2046 drive MISO during SD init.
@@ -185,6 +184,7 @@ void setup() {
     Preferences p;
     p.begin("cam", true);
     vfGridOn = p.getBool("vfgrid", false);
+    dateStampOn = p.getBool("dstamp", false);
     p.end();
   }
 
@@ -356,6 +356,7 @@ static void drawVfBottomBar() {
   if (camSettings.selftimer_seconds > 0) snprintf(tmr, sizeof(tmr), "%ds", camSettings.selftimer_seconds);
   else                                   snprintf(tmr, sizeof(tmr), "TMR");
   button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0);
+  button(VF_DATE_BTN, "DATE", dateStampOn);
   const int fxi = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
   button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE);
   tft.setTextDatum(top_left);
@@ -422,6 +423,16 @@ void vfToggleGrid() {
   Preferences p;
   p.begin("cam", false);
   p.putBool("vfgrid", vfGridOn);
+  p.end();
+  vfBarDirty = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+void vfToggleDateStamp() {
+  dateStampOn = !dateStampOn;
+  Preferences p;
+  p.begin("cam", false);
+  p.putBool("dstamp", dateStampOn);
   p.end();
   vfBarDirty = true;
   if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -1012,6 +1023,11 @@ static void handleNavEvent(const InputEvent &ev) {
           runTouchCalibration();
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        } else if (ev.type == INPUT_ENC_CLICK && sid == SET_ID_CLOCK) {
+          // Date & Time editor — blocking, like the calibration
+          if (runClockEditor()) break;   // shutter pressed: already back in IDLE
+          galleryNeedsRedraw = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
         } else if (ev.type == INPUT_ENC_CLICK) {
           resetCounterConfirm = 0;  // safety: always start at "No"
           settingsEditing = true;
@@ -1115,9 +1131,9 @@ static void handleNavEvent(const InputEvent &ev) {
           case SET_ID_PHOTO_Q: val = &camSettings.jpeg_quality; break;   // presets below
           case 9: val = &camSettings.timelapse_interval; break;
           case 10: val = &camSettings.rec_max_seconds;  break;
-          case 11: val = &camSettings.flashlight_on; lo = 0; hi = 1; break;
           case 13: val = &camSettings.selftimer_seconds; break;
           case 14: val = &camSettings.slideshow_interval; break;
+          case SET_ID_DATE_FMT: val = &camSettings.date_format; lo = 0; hi = 1; break;
         }
         if (val) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
@@ -1223,6 +1239,12 @@ static void taskInput(void *pvParameters) {
   };
 
   while (true) {
+    // The DS3231's SCL is the shutter pin: while rtc.cpp uses the I2C bus the pin
+    // toggles, which would read as presses. Skip the shutter until it is released.
+    if (rtcBusActive.load()) {
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
+    }
     bool shutterNow = shutterIsPressed() ? LOW : HIGH;
 
     // ── SHUTTER press edge ──
@@ -1554,10 +1576,6 @@ static void taskCapture(void *pvParameters) {
         initMicrophone();
         recPoolWriteIdx = 0;
         recordingStartTime = millis();
-        // Turn LED on at recording start (flashlight = steady light, else blink starts in taskRecorder)
-        if (camSettings.flashlight_on) {
-          digitalWrite(LED_FLASHLIGHT_PIN, HIGH);
-        }
         appState = STATE_RECORDING;
         Serial.println("Recording started.");
       }
@@ -1591,9 +1609,6 @@ static void taskCapture(void *pvParameters) {
       vTaskDelay(pdMS_TO_TICKS(50)); // let recorder finish last write
 
       deinitMicrophone();
-
-      // LED off — flashlight is only active during capture/recording
-      digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
       // close AVI file
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -1927,6 +1942,13 @@ static void taskDisplay(void *pvParameters) {
             px[(2 * UI_H / 3) * UI_W + x] = 0xFFFF;
           }
         }
+        if (dateStampOn) {
+          // Same stamp the photo gets ("-- -- '--" while the clock is not set,
+          // and then the photo gets none). Drawn into the frame: no flicker.
+          char stamp[16];
+          dateStampText(stamp, sizeof(stamp));
+          dateStampDraw((uint16_t *)dispBuf[rs], UI_W, UI_H, stamp);
+        }
         const uint32_t tPush0 = micros();
         tft.pushImage(ox, oy, UI_W, UI_H, (uint16_t *)dispBuf[rs]);
         if (DEBUG_PERF) { perfPushUs += micros() - tPush0; perfPushN++; }
@@ -1971,11 +1993,6 @@ static void drawStatusBar(float fps) {
 
 // ================= TASK: AVI RECORDER (Core 0, Priority 4) =================
 static void taskRecorder(void *pvParameters) {
-  // Frame counter for 1 Hz LED blink when flashlight is off.
-  // At ~10 FPS, toggling every 5 frames gives ~1 Hz with zero millis() overhead.
-  int blinkFrameCount = 0;
-  bool ledBlinkState = false;
-
   while (true) {
     if (appState != STATE_RECORDING && appState != STATE_STOPPING) {
       vTaskDelay(pdMS_TO_TICKS(50));
@@ -1984,17 +2001,6 @@ static void taskRecorder(void *pvParameters) {
 
     RecFrame rf;
     if (xQueueReceive(recFrameQueue, &rf, pdMS_TO_TICKS(100)) == pdTRUE) {
-      // ── Recording LED blink (only when flashlight is off) ──
-      // Flashlight-on mode: LED was set HIGH at recording start, no work here.
-      if (appState == STATE_RECORDING && !camSettings.flashlight_on) {
-        blinkFrameCount++;
-        if (blinkFrameCount >= 5) {
-          blinkFrameCount = 0;
-          ledBlinkState = !ledBlinkState;
-          digitalWrite(LED_FLASHLIGHT_PIN, ledBlinkState ? HIGH : LOW);
-        }
-      }
-
       // Drain all the audio captured since the previous frame (variable size, no
       // zero padding: padding to a fixed 1/TARGET_FPS s per frame produced audible
       // pops). The AVI audio stream is timed by its sample count and endAVI()
@@ -2047,9 +2053,6 @@ static void taskRecorder(void *pvParameters) {
             while (appState == STATE_RECORDING) {
               vTaskDelay(pdMS_TO_TICKS(10));
             }
-            digitalWrite(LED_FLASHLIGHT_PIN, LOW);
-            blinkFrameCount = 0;
-            ledBlinkState = false;
             continue;
           }
         }
@@ -2063,11 +2066,6 @@ static void taskRecorder(void *pvParameters) {
 // ================= PHOTO CAPTURE =================
 static void savePhotoHighRes() {
   appState = STATE_PHOTO;
-
-  // Turn on flashlight as fill light during photo capture
-  if (camSettings.flashlight_on) {
-    digitalWrite(LED_FLASHLIGHT_PIN, HIGH);
-  }
 
   // Show "HOLD ON..." — taskDisplay skips rendering during STATE_PHOTO
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -2113,17 +2111,23 @@ static void savePhotoHighRes() {
     bool writeErr = false;
     bool sdLost = false;
 
-    // Software effect (Vignette, Grain, Pixel...): the sensor JPEG is decoded,
-    // processed and encoded again before saving. Falls back to the plain photo.
+    // Software effect (Vignette, Grain, Pixel...) and/or date stamp: the sensor
+    // JPEG is decoded, processed and encoded again before saving (~3-5 s more).
+    // Falls back to the plain photo.
     const uint8_t *jpg = fb->buf;
     size_t jpgLen = fb->len;
     const int fxIdx = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
     const uint8_t swfx = FX_SOFTWARE[fxIdx];
-    Serial.printf("[FX] Photo effect: %s (%d)%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "");
-    if (swfx) {
+    char stampBuf[16];
+    // No stamp without a real date: a 1970 or build date would look like a real one
+    const char *stamp = (dateStampOn && dateStampText(stampBuf, sizeof(stampBuf))) ? stampBuf : nullptr;
+    Serial.printf("[FX] Photo effect: %s (%d)%s%s%s\n", FX_NAMES[fxIdx], fxIdx, swfx ? ", software" : "",
+                  stamp ? ", date stamp " : (dateStampOn ? ", no date stamp (clock not set)" : ""),
+                  stamp ? stamp : "");
+    if (swfx || stamp) {
       const uint8_t *fxJpg = nullptr;
       size_t fxLen = 0;
-      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, &fxJpg, &fxLen)) {
+      if (swEffectPhoto(fb->buf, fb->len, swfx, camSettings.jpeg_quality, stamp, &fxJpg, &fxLen)) {
         jpg = fxJpg;
         jpgLen = fxLen;
       }
@@ -2231,9 +2235,6 @@ static void savePhotoHighRes() {
   }
 
   Serial.println("--- Returning to Idle Mode ---");
-
-  // LED off — flashlight is only active during capture/recording
-  digitalWrite(LED_FLASHLIGHT_PIN, LOW);
 
   // Re-init the viewfinder camera while the result banner is on screen (STATE_PHOTO
   // keeps taskDisplay from drawing over it), and keep the banner up for at least
@@ -2602,7 +2603,6 @@ static void runSelfTimerCountdown() {
     if (appState != STATE_SELFTIMER_COUNTDOWN) {
       // Cancelled externally (shutter button in taskInput)
       Serial.println("[TIMER] Countdown cancelled.");
-      digitalWrite(LED_FLASHLIGHT_PIN, LOW);
       // Drain encoder events that queued up during the blocked countdown
       { InputEvent _ev; while (xQueueReceive(inputEventQueue, &_ev, 0) == pdTRUE) {} }
       if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
@@ -2627,30 +2627,14 @@ static void runSelfTimerCountdown() {
       xSemaphoreGive(spiMutex);
     }
 
-    // LED blink pattern for one second:
-    // Last second = fast blink (100ms on/off x5), earlier = slow (500ms on/off x1)
-    if (remaining == 1) {
-      // Fast blink: 5 x (100ms ON + 100ms OFF) = 1000ms
-      for (int b = 0; b < 5 && appState == STATE_SELFTIMER_COUNTDOWN; b++) {
-        digitalWrite(LED_FLASHLIGHT_PIN, camSettings.flashlight_on ? LOW : HIGH);
-        vTaskDelay(pdMS_TO_TICKS(100));
-        digitalWrite(LED_FLASHLIGHT_PIN, camSettings.flashlight_on ? HIGH : LOW);
-        vTaskDelay(pdMS_TO_TICKS(100));
-      }
-    } else {
-      // Slow blink: 500ms ON, 500ms OFF (invert if flashlight is on)
-      digitalWrite(LED_FLASHLIGHT_PIN, camSettings.flashlight_on ? LOW : HIGH);
-      vTaskDelay(pdMS_TO_TICKS(500));
-      if (appState == STATE_SELFTIMER_COUNTDOWN) {
-        digitalWrite(LED_FLASHLIGHT_PIN, camSettings.flashlight_on ? HIGH : LOW);
-        vTaskDelay(pdMS_TO_TICKS(500));
-      }
+    // One second per digit, in 100 ms steps so a cancel is seen quickly
+    for (int t = 0; t < 10 && appState == STATE_SELFTIMER_COUNTDOWN; t++) {
+      vTaskDelay(pdMS_TO_TICKS(100));
     }
   }
 
-  // Final check: still running? (cancelled during last blink delay)
+  // Final check: still running? (cancelled during the last second)
   if (appState != STATE_SELFTIMER_COUNTDOWN) {
-    digitalWrite(LED_FLASHLIGHT_PIN, LOW);
     { InputEvent _ev; while (xQueueReceive(inputEventQueue, &_ev, 0) == pdTRUE) {} }
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
       tft.fillScreen(TFT_BLACK);

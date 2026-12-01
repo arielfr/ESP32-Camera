@@ -740,8 +740,7 @@ void startWiFiMode() {
       request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Time out of range\"}");
       return;
     }
-    struct timeval tv = { (time_t)t, 0 };
-    settimeofday(&tv, nullptr);
+    clockSet((time_t)t);   // system clock + DS3231 (if present)
     struct tm tmv;
     time_t now = (time_t)t;
     gmtime_r(&now, &tmv);
