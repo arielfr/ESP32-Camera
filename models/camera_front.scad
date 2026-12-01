@@ -29,13 +29,21 @@
 // mount); positive Z goes into the camera. lens_pos and lens_off are given as
 // seen from the front of the camera; the models are mirrored in X accordingly.
 //
+// Solder board: a 70 x 50 perfboard behind the XIAO, where every module is
+// wired, on three posts in the middle column (one below the XIAO between its L
+// corners, two above beside the key posts): the one area the battery, the RTC
+// and the charger leave free (the board's own corner holes would land on them).
+// It ends far from both short walls, so the display's pin header (centred on
+// one short end, 8.38 into this part) never touches it, whichever way the
+// display sits.
+//
 // Export each part:
 //   openscad -o camera_front.stl camera_front.scad
 //   openscad -D 'part="mount"' -o camera_mount.stl camera_front.scad
 
 include <case_common.scad>
 
-part = "front";  // "front", "mount" or "assembly" (preview only)
+part = "front";  // "front", "mount", "assembly" or "layout" (previews only)
 
 /* ---------------- XIAO Sense (Seeed 3D model) ---------------- */
 // Outline of both boards, W x H. H runs from the expansion board's bottom
@@ -69,6 +77,23 @@ corner_arm   = 4.0;   // L arm length along the bottom edge
 // L arm length up the long edges (carries the clip barb). Longer arms run
 // into the lens mount's collar (asserted below).
 corner_side  = 5.0;
+
+/* ---------------- Solder board ---------------- */
+pcb_board    = [70.0, 50.0];  // perfboard outline, long side along the case
+pcb_board_t  = 1.6;           // perfboard thickness
+// Front (camera side) face of the board: behind the XIAO's back face with room
+// for the wires on its pads, and above the battery (10.9 max) lying on the plate.
+pcb_z        = 16.0;
+post_d       = 4.5;           // post diameter
+post_edge    = 1.0;           // post edge to the board edge (bottom) ...
+post_top_dx  = 7.0;           // ... top posts this far either side of the lens centre
+screw_d      = 1.8;           // pilot hole for an M2 self-tapping screw (drill the board 2.2)
+screw_len    = 8.0;           // pilot hole depth from the post top
+// Display pin header: 14 pins on one short end of the display PCB, 2.00 from
+// its edge, 8.38 behind the PCB back (MSP3520 drawing). The board has to stay
+// clear of that end on both sides.
+hdr_keepout  = 5.0;
+tft_back_parts = 3.0;         // tallest SMD part on the display PCB back
 
 /* ---------------- Board clips ---------------- */
 // The board is held in depth by barbs that snap over the main board's back
@@ -158,6 +183,33 @@ assert(step_z > bore_chamfer + 0.4, "bore chamfer runs into the base ring bore")
 assert(pocket_h < body_h - 0.3, "module pocket would reach the module board");
 assert(pocket_h < sd_drop - 0.8, "module pocket walls would hit the microSD socket");
 assert(board_back_z < depth, "depth too small for the XIAO stack");
+// Solder board
+pcb_x0 = (case_outer[0] - pcb_board[0]) / 2;
+pcb_y0 = (case_outer[1] - pcb_board[1]) / 2;
+pcb_posts_xy = [
+    [lens_c[0], pcb_y0 + post_d / 2 + post_edge],                                   // below the XIAO
+    for (s = [-1, 1]) [lens_c[0] + s * post_top_dx, pcb_y0 + pcb_board[1] - post_d / 2 - post_edge],
+];
+// X spans of the things posts must not touch, near the plate: the XIAO's L
+// corners (bottom) and the key posts (top).
+corner_o = lens_c[0] + board_rel[0] - side_fit;
+corner_spans = [[corner_o - corner_t, corner_o + corner_arm],
+                [corner_o + board[0] + 2 * side_fit - corner_arm, corner_o + board[0] + 2 * side_fit + corner_t]];
+key_span = [lens_c[0] - post_x - key_post[0] / 2, lens_c[0] + post_x + key_post[0] / 2];
+function overlaps(a, b) = a[0] < b[1] && b[0] < a[1];
+assert(pcb_z > board_back_z + 1.2, "solder board too close to the XIAO's back (no room for its wires)");
+assert(pcb_z > plate_t + 10.9 + 0.5, "solder board would press on the battery (10.9 max)");
+assert(pcb_z + pcb_board_t < depth - tft_back_parts - 2.5, "no room between the solder board and the display back");
+assert(case_wall + case_fit + 2.00 + 1.27 + hdr_keepout < pcb_x0, "solder board would reach the display pin header");
+assert(pcb_y0 >= case_wall + 0.5, "solder board too wide for the cavity");
+for (p = pcb_posts_xy) {
+    span = [p[0] - post_d / 2 - 0.5, p[0] + post_d / 2 + 0.5];
+    assert(norm(p - lens_c) > ring_r + fit + collar + post_d / 2 + 0.5, "solder board post hits the lens mount");
+    assert(!overlaps(span, corner_spans[0]) && !overlaps(span, corner_spans[1]) || p[1] - post_d / 2 > lens_c[1] + board_rel[1] + corner_side,
+           "solder board post hits the XIAO's L corners");
+    assert(!overlaps(span, key_span) || p[1] + post_d / 2 < lens_c[1] + post_r0 - 0.5, "solder board post hits the key posts");
+}
+assert(pcb_posts_xy[0][1] + post_d / 2 < lens_c[1] + board_rel[1] - fit - 0.5, "bottom post reaches the XIAO's bottom end");
 
 /* ---------------- Front ---------------- */
 module shell() {
@@ -206,10 +258,29 @@ module key_posts() {
             cube([key_post[0], key_post[1], key_post_h + 0.01]);
 }
 
+// Four posts for the solder board, with M2 pilot holes from the top.
+module pcb_posts() {
+    for (p = pcb_posts_xy)
+        translate([p[0], p[1], plate_t - 0.01])
+            difference() {
+                cylinder(d = post_d, h = pcb_z - plate_t + 0.01);
+                translate([0, 0, pcb_z - plate_t - screw_len]) cylinder(d = screw_d, h = screw_len + 0.1, $fn = 24);
+            }
+}
+
 module front() {
     difference() {
-        union() { shell(); board_corners(); key_posts(); }
+        union() { shell(); board_corners(); key_posts(); pcb_posts(); }
         translate([lens_c[0], lens_c[1], -0.01]) cylinder(r = ring_r + fit, h = plate_t + 0.02);
+    }
+}
+
+// Solder board with its screw holes (preview only).
+module pcb_board_preview() {
+    difference() {
+        translate([pcb_x0, pcb_y0, pcb_z]) cube([pcb_board[0], pcb_board[1], pcb_board_t]);
+        for (p = pcb_posts_xy)
+            translate([p[0], p[1], pcb_z - 0.1]) cylinder(d = 2.2, h = pcb_board_t + 0.2, $fn = 24);
     }
 }
 
@@ -282,4 +353,24 @@ else if (part == "assembly") {
     front();
     // Mount in the hole, its ring standing ring_proud out of the front.
     color("dimgray") translate([lens_c[0], lens_c[1], -ring_proud]) mount();
+}
+else if (part == "layout") {
+    // Where everything goes (preview only): the parts lie on the plate, the
+    // solder board sits on its posts above them. Module sizes: models/README.md.
+    color("gold") front();
+    color("dimgray") translate([lens_c[0], lens_c[1], -ring_proud]) mount();
+    // XIAO stack (main board back face at board_back_z)
+    color("royalblue") translate([lens_c[0] + board_rel[0], lens_c[1] + board_rel[1], mount_z - ring_proud])
+        cube([board[0], board[1], board_back_z - (mount_z - ring_proud)]);
+    // Battery 103450 (54 x 34 x 10.9 with its protection board), right side
+    color("orange") translate([case_outer[0] - case_wall - 0.5 - 34, case_wall + 1.5, plate_t]) cube([34, 54, 10.9]);
+    // DS3231 module (38 x 22, ~8 with the coin holder), top left
+    color("steelblue") translate([case_wall + 2, case_outer[1] - case_wall - 1 - 22, plate_t]) cube([38, 22, 8]);
+    // TP4056 charger (29 x 17 x 4.5), bottom left, USB-C at the left wall
+    color("darkcyan") translate([case_wall + 0.5, case_wall + 3, plate_t]) cube([29, 17, 4.5]);
+    // Solder board
+    color("green", 0.55) pcb_board_preview();
+    // Display pin header zone at both short ends (where it may come in)
+    for (x = [case_wall + case_fit + 0.73, case_outer[0] - case_wall - case_fit - 3.27])
+        color("red", 0.6) translate([x, (case_outer[1] - 33.02) / 2 - 1.27, depth - 8.38]) cube([2.54, 35.56, 8.38]);
 }
