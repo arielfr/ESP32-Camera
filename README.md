@@ -163,7 +163,7 @@ The bezel frames the glass and the module PCB sits behind it, inside the perimet
 
 | File | Description |
 |---|---|
-| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker. `-D 'part="layout"'` previews everything in place |
+| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and a slot and two M2 holes for the power switch on the charger's side wall, and three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker. `-D 'part="layout"'` previews everything in place |
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
 | [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
 

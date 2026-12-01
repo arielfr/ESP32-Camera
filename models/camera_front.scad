@@ -37,6 +37,12 @@
 // one short end, 8.38 into this part) never touches it, whichever way the
 // display sits.
 //
+// Power switch: a panel-mount slide switch on the inside of the short wall
+// on the charger's side (model X = 0), between the TP4056 and the DS3231, so
+// charging port and switch are on one side. Its lever goes through a slot,
+// its two ears are screwed to the wall (M2). It lies flat on the wall, below
+// the solder board's level and short of its end, so it adds no thickness.
+//
 // Export each part:
 //   openscad -o camera_front.stl camera_front.scad
 //   openscad -D 'part="mount"' -o camera_mount.stl camera_front.scad
@@ -94,6 +100,21 @@ screw_len    = 8.0;           // pilot hole depth from the post top
 // clear of that end on both sides.
 hdr_keepout  = 5.0;
 tft_back_parts = 3.0;         // tallest SMD part on the display PCB back
+
+/* ---------------- Power switch ---------------- */
+// Panel-mount mini slide switch (SS-12F15 style, no official drawing found).
+// From the user's measurements (body 11 x 5) and photos (the rest): measure
+// the ears and the lever with calipers and adjust.
+sw_body      = [11.0, 6.8];   // body: length along the lever travel x width
+sw_depth     = 5.0 + 3.0;     // body + solder lugs, inwards from the wall
+sw_ear_pitch = 15.0;          // ear hole centre to centre (along the body length)
+sw_ear_len   = 20.0;          // ear plate end to end
+sw_hole_d    = 2.4;           // through the wall, for M2 screws (nut inside)
+sw_lever     = [3.2, 2.0];    // lever: along the travel x across
+sw_travel    = 3.0;           // lever travel between ON and OFF
+sw_slot_fit  = 0.3;           // play around the lever in the slot
+sw_y         = 29.5;          // switch centre along the wall (model Y, from the bottom outer edge)
+sw_z         = 9.0;           // switch centre depth (model Z, from the front face)
 
 /* ---------------- Board clips ---------------- */
 // The board is held in depth by barbs that snap over the main board's back
@@ -210,6 +231,15 @@ for (p = pcb_posts_xy) {
     assert(!overlaps(span, key_span) || p[1] + post_d / 2 < lens_c[1] + post_r0 - 0.5, "solder board post hits the key posts");
 }
 assert(pcb_posts_xy[0][1] + post_d / 2 < lens_c[1] + board_rel[1] - fit - 0.5, "bottom post reaches the XIAO's bottom end");
+// Power switch
+sw_slot = [sw_lever[0] + sw_travel + 2 * sw_slot_fit, sw_lever[1] + 2 * sw_slot_fit];
+assert(sw_y - sw_ear_len / 2 > case_wall + 1 && sw_y + sw_ear_len / 2 < case_outer[1] - case_wall - 1,
+       "power switch ears run into the corners");
+assert(sw_z - sw_body[1] / 2 > plate_t + 0.5, "power switch body runs into the front plate");
+// Behind the switch the display pin header may come in (z > depth - 8.38) and
+// the solder board starts at pcb_x0: the switch must stay clear of both.
+assert(sw_z + sw_body[1] / 2 < depth - 8.38 - 1, "power switch would reach the display pin header");
+assert(case_wall + sw_depth < pcb_x0 - 1 || sw_z + sw_body[1] / 2 < pcb_z - 1, "power switch hits the solder board");
 
 /* ---------------- Front ---------------- */
 module shell() {
@@ -268,10 +298,21 @@ module pcb_posts() {
             }
 }
 
+// Power switch openings in the short wall at x = 0: the lever slot (long side
+// along the travel, which runs along the wall) and the two ear screw holes.
+module switch_cuts() {
+    translate([-0.01, sw_y - sw_slot[0] / 2, sw_z - sw_slot[1] / 2])
+        cube([case_wall + 0.02, sw_slot[0], sw_slot[1]]);
+    for (s = [-1, 1])
+        translate([-0.01, sw_y + s * sw_ear_pitch / 2, sw_z]) rotate([0, 90, 0])
+            cylinder(d = sw_hole_d, h = case_wall + 0.02, $fn = 24);
+}
+
 module front() {
     difference() {
         union() { shell(); board_corners(); key_posts(); pcb_posts(); }
         translate([lens_c[0], lens_c[1], -0.01]) cylinder(r = ring_r + fit, h = plate_t + 0.02);
+        switch_cuts();
     }
 }
 
@@ -366,8 +407,14 @@ else if (part == "layout") {
     color("orange") translate([case_outer[0] - case_wall - 0.5 - 34, case_wall + 1.5, plate_t]) cube([34, 54, 10.9]);
     // DS3231 module (38 x 22, ~8 with the coin holder), top left
     color("steelblue") translate([case_wall + 2, case_outer[1] - case_wall - 1 - 22, plate_t]) cube([38, 22, 8]);
-    // TP4056 charger (29 x 17 x 4.5), bottom left, USB-C at the left wall
-    color("darkcyan") translate([case_wall + 0.5, case_wall + 3, plate_t]) cube([29, 17, 4.5]);
+    // TP4056 charger (29 x 17 x 4.5), bottom left, USB-C at the switch's wall
+    color("darkcyan") translate([case_wall + 0.5, case_wall + 1, plate_t]) cube([29, 17, 4.5]);
+    // Power switch: ear plate on the wall, body and lugs inwards, lever in the slot
+    color("black") {
+        translate([case_wall, sw_y - sw_ear_len / 2, sw_z - 2.2]) cube([0.5, sw_ear_len, 4.4]);
+        translate([case_wall + 0.5, sw_y - sw_body[0] / 2, sw_z - sw_body[1] / 2]) cube([sw_depth - 0.5, sw_body[0], sw_body[1]]);
+        translate([-1.5, sw_y - sw_travel / 2 - sw_lever[0] / 2, sw_z - sw_lever[1] / 2]) cube([case_wall + 1.5, sw_lever[0], sw_lever[1]]);
+    }
     // Solder board
     color("green", 0.55) pcb_board_preview();
     // Display pin header zone at both short ends (where it may come in)
