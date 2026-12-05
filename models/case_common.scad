@@ -1,25 +1,50 @@
 // Shared outline of the case parts, so the display bezel (back) and the
 // camera front always have the same footprint and wall and can be joined.
 // Included by tft35_bezel.scad and camera_front.scad.
+//
+// Coordinates (both parts): X along the case, left to right seen from the
+// back (the display side); Y up; origin at the outline's bottom-left corner.
+// The front's Z goes from its front face into the camera; the bezel's Z goes
+// from its face (the camera's back) into the camera. The bezel is the front's
+// mirror in Z only, so X and Y mean the same in both.
+//
+// The case is wider than the display: the display (and the lens) sit in the
+// middle, with a blind band on each side. The left end holds the rotary
+// encoder under the top wall (its knob on top) and the right end the shutter.
 
 tft_pcb   = [98.00, 56.34];  // 3.5" module PCB (MSP3520 drawing)
 case_fit  = 0.3;             // clearance around the display PCB
 case_wall = 2.0;             // perimeter wall thickness
+case_len  = 140.0;           // outline length: the display plus room for the encoder and the shutter
 
-case_cavity = tft_pcb + [2 * case_fit, 2 * case_fit];
-case_outer  = case_cavity + [2 * case_wall, 2 * case_wall];  // 102.6 x 60.94
+// The height still comes from the display: the walls locate its PCB.
+case_cavity = [case_len - 2 * case_wall, tft_pcb[1] + 2 * case_fit];
+case_outer  = case_cavity + [2 * case_wall, 2 * case_wall];  // 140 x 60.94
 
-// Display PCB mounting holes (MSP3520 drawing). The four case screws go
-// through them, so one set of screws holds bezel, display and front together.
-// They are symmetric on the PCB, so the mirrored front sees the same spots.
+// Display position: the visible window (the LCD's active area, which is not
+// centred on its PCB) is centred on the case. Its pin header is at the right
+// end; the module only fits that way round (the window would be off otherwise).
+tft_aa_x0  = 9.95;            // active area from the PCB's non-header edge (drawing)
+tft_aa_len = 73.44;
+tft_x0 = case_outer[0] / 2 - (tft_aa_x0 + tft_aa_len / 2);   // PCB corner, X
+tft_y0 = case_wall + case_fit;                                // PCB corner, Y
+tft_hdr_x = tft_x0 + tft_pcb[0] - 2.00;                       // header pin centre line (drawing)
+
+// Display PCB mounting holes (MSP3520 drawing): the display is screwed to
+// the bezel through them (M3 heat-set inserts in the bezel).
 tft_hole_off   = [3.00, 3.42];   // hole centre from the PCB corner
 tft_hole_pitch = [92.00, 49.50]; // hole centre to centre
-case_holes = [for (i = [0, 1], j = [0, 1])
-                [case_wall + case_fit + tft_hole_off[0] + i * tft_hole_pitch[0],
-                 case_wall + case_fit + tft_hole_off[1] + j * tft_hole_pitch[1]]];
 
-// Case screws: M3 countersunk (ISO 10642 / DIN 7991) from the display side,
-// through the bezel and the display PCB, into heat-set inserts in the front.
+// Case screws: M3 countersunk (ISO 10642 / DIN 7991) x 12 from the bezel's
+// face, in its blind bands beside the display, into heat-set inserts in the
+// front. Two per side; each spot is clear through the whole depth (or above
+// the charger, for the bottom left one).
+case_screws = [
+    [case_wall + 3.3, case_wall + 3.72],                  // bottom left (over the charger)
+    [14.0, 40.5],                                         // left, under the encoder
+    [case_outer[0] - case_wall - 3.3, case_wall + 3.72],  // bottom right
+    [case_outer[0] - 14.0, 40.5],                         // right, under the shutter
+];
 case_screw_d = 3.4;   // clearance hole
 case_csk_d   = 6.4;   // countersink at the face (6.0 head + play), 90 degrees
 

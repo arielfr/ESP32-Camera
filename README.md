@@ -148,27 +148,23 @@ TFT, touch and SD share one SPI bus (`SPI2_HOST`), so every access in the firmwa
 
 ## 3D Printable Parts
 
-Models, their parameters and the component dimensions used to design them are documented in [`models/README.md`](models/README.md) (in Spanish). The case of the original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository. A full case for the 3.5" module has not been designed yet.
+Models, their parameters and the component dimensions used to design them are documented in [`models/README.md`](models/README.md) (in Spanish). The case of the original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository. The case (140 × 61 × 33, wider than the display, with the encoder knob and the shutter on top like a film camera) is designed but not test-printed yet.
 
-### Front bezel for the 3.5" display (not test-printed yet)
+### Case for the 3.5" display (not test-printed yet)
+
+Two halves that share an outline ([`case_common.scad`](models/case_common.scad)): the back (a bezel the width of the case, with the display in the middle and a blind band on each side) and the front. Seen from the back, the rotary encoder's knob is on the top left and the shutter button on the top right.
 
 | File | Description |
 |---|---|
-| [`tft35_bezel.scad`](models/tft35_bezel.scad) | Parametric source (OpenSCAD): module dimensions from the MSP3520 outline drawing, case screw holes, clearances |
+| [`tft35_bezel.scad`](models/tft35_bezel.scad) | Back (OpenSCAD source): display window, bosses with M3 heat-set inserts for the display (M3 × 6 screws), case screw tubes in the blind bands, and a lip that fits a rebate on the front |
 | [`tft35_bezel.stl`](models/tft35_bezel.stl) | Exported with the default parameters |
-
-The bezel frames the glass and the module PCB sits behind it, inside the perimeter wall. Its bosses have countersunk through holes for the case screws (see below), and its wall goes on past the PCB as a lip that fits a rebate on the camera front. Prints face down without supports. Measure your module and adjust the parameters before printing.
-
-### Camera front for the XIAO ESP32-S3 Sense (not test-printed yet)
-
-| File | Description |
-|---|---|
-| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and a slot and two M2 holes for the power switch on the charger's side wall, three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker, holders for the battery and the DS3231 (ribs; fix them with foam tape), a snap-in pocket for the TP4056 with an opening for its USB-C, four corner bosses for the case screws, and a hump on the top wall (right end seen from the back) that holds the 6 × 6 shutter switch and its printed cap. `-D 'part="layout"'` previews everything in place |
+| [`camera_front.scad`](models/camera_front.scad) | Front (OpenSCAD source): a round hole for the lens mount, corners for the XIAO, a slot and two M2 holes for the power switch and an opening for the TP4056's USB-C on the left wall, three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws), holders for the battery and the DS3231 (ribs; fix them with foam tape), a snap-in pocket for the TP4056, a hole for the KY-040 encoder (it hangs from the top by its M7 nut), a holder for the 6 × 6 shutter switch, and posts with inserts for the case screws. `-D 'part="layout"'` previews everything in place |
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
 | [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
-| [`shutter_cap.stl`](models/shutter_cap.stl) | Shutter cap: sits in the shutter hump over the 6 × 6 tactile switch |
+| [`shutter_cap.stl`](models/shutter_cap.stl) | Shutter button: goes through the top over the 6 × 6 tactile switch |
+| [`encoder_knob.stl`](models/encoder_knob.stl) | Low knurled knob (11 mm above the top) for the encoder's D shaft cut to 6.5 mm, with a skirt that hides the nut |
 
-The bezel goes at the back and the front at the front. **Assembly:** 4× M3 heat-set inserts (4 mm long, 4.0 mm hole) melted into the front's corner bosses, and 4× M3×12 countersunk screws (ISO 10642 / DIN 7991) from the display side, through the bezel and the display's mounting holes: they hold bezel, display and front together. The bezel's lip fits a rebate on the front's rim so the parts self-align. Both include [`case_common.scad`](models/case_common.scad), the shared outline.
+**Assembly:** 4× M3 heat-set inserts (4 mm long, 4.0 mm hole) in the front's posts and 4× M3 × 12 countersunk screws (ISO 10642 / DIN 7991) from the back, through the bezel's blind bands. The bezel's lip fits a rebate on the front's rim so the parts self-align. Measure your modules (see [`models/README.md`](models/README.md)) and adjust the parameters before printing.
 
 ### Community parts
 

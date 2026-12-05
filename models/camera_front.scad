@@ -1,16 +1,22 @@
-// Camera front for the XIAO ESP32-S3 Sense: the counterpart of the display
-// bezel (tft35_bezel.scad). Same outline and wall (case_common.scad), so the
-// two parts meet rim to rim: bezel at the back, this part at the front.
+// Camera front for the XIAO ESP32-S3 Sense: the counterpart of the back bezel
+// (tft35_bezel.scad). Same outline and wall (case_common.scad), so the two
+// parts meet rim to rim: bezel at the back, this part at the front.
 //
-// Two parts, one in front of the other:
-//  - front ("front"): the box with a plain round hole for the lens, and two L
-//    corners that locate the bottom end of the XIAO.
+// The case is wider than the display (case_common.scad): the lens is in the
+// middle, the rotary encoder (KY-040) hangs from the top wall at the left end
+// (seen from the back) with its knob on top, and the shutter is on top at the
+// right end, over the battery's column.
+//
+// Parts:
+//  - front ("front"): the box with a plain round hole for the lens, two L
+//    corners that locate the bottom end of the XIAO, and the holders below.
 //  - lens mount ("mount"): a low round lens ring (concentric grooves, the lens
 //    slightly sunk in the middle) that goes into the hole from behind. A 45
 //    degree conical collar behind the ring seats on the edge of the hole and
 //    centres it; behind that, a three-sided pocket holds the camera module,
 //    whose square body bears on the back of the mount. Only the round lens
 //    barrel goes through. Glue it or let the closed case hold it.
+//  - shutter cap ("cap") and encoder knob ("knob").
 //
 // The XIAO stack lies parallel to the front, camera side forward, with its
 // long side vertical and the USB-C end up: the camera module rests on top of
@@ -18,60 +24,59 @@
 // centre. There is nothing at the USB-C end corners: the BOOT and RESET
 // buttons are there, and the module overhangs that edge.
 //
-// Both parts print face down without supports: the mount prints ring down,
-// with the collar at 45 degrees and the pocket on top.
+// Every part prints without supports: the front and the mount face down (the
+// mount ring down, with the collar at 45 degrees and the pocket on top), the
+// knob top down and the cap flange down.
 //
 // XIAO and camera dimensions come from Seeed's official 3D model
 // (seeed-studio-xiao-esp32s3-sense-3d_model.zip, 2023, OV2640 module); see
 // models/README.md for every value and how it was taken.
 //
-// Coordinates: Z = 0 is the front face (of the box, and of the ring for the
-// mount); positive Z goes into the camera. lens_pos and lens_off are given as
-// seen from the front of the camera; the models are mirrored in X accordingly.
+// Coordinates: case_common.scad (X left to right seen from the back, Y up);
+// Z = 0 is the front face (of the box, and of the ring for the mount) and
+// positive Z goes into the camera. lens_pos and lens_off are given as seen
+// from the front of the camera; the models are mirrored in X accordingly.
 //
 // Solder board: a 70 x 50 perfboard behind the XIAO, where every module is
-// wired, on three posts in the middle column (one below the XIAO between its L
-// corners, two above beside the key posts): the one area the battery, the RTC
-// and the charger leave free (the board's own corner holes would land on them).
-// It ends far from both short walls, so the display's pin header (centred on
-// one short end, 8.38 into this part) never touches it, whichever way the
-// display sits.
+// wired, on three posts in the middle (one below the XIAO between its L
+// corners, two above beside the key posts). It stays clear of the encoder at
+// the left and of the display's pin header (right end, 8.38 into this part).
 //
-// Power switch: a panel-mount slide switch on the inside of the short wall
-// on the charger's side (model X = 0), between the TP4056 and the DS3231, so
-// charging port and switch are on one side. Its lever goes through a slot,
-// its two ears are screwed to the wall (M2). It lies flat on the wall, below
-// the solder board's level and short of its end, so it adds no thickness.
+// Power switch: a panel-mount slide switch on the inside of the left wall,
+// next to the TP4056 charger, so charging port and switch are on one side.
+// Its lever goes through a slot, its two ears are screwed to the wall (M2).
 //
-// Case screws: four M3 countersunk screws from the display side go through the
-// bezel and the display PCB into heat-set inserts in four corner bosses here.
-// The bosses hang from the walls just under the seam (above the battery) and
-// their undersides rise at 45 degrees from the walls, so they print without
-// supports. The rim has a rebate for the bezel's lip (case_common.scad).
+// Case screws (case_common.scad): four M3 countersunk screws from the
+// bezel's face into heat-set inserts here: posts from the plate where the
+// whole depth is free, and a boss hanging from the bottom left corner (its
+// underside at 45 degrees from the walls) over the charger. The rim has a
+// rebate for the bezel's lip.
 //
 // Holders: low ribs locate the battery and the DS3231 (fix them with foam
 // double-sided tape; never squeeze a LiPo). The TP4056 gets a pocket that
 // takes the push and pull of the charging plug: its USB-C against the wall
 // opening, a stop wall behind it, and two barbs over its board.
 //
-// Shutter: a 6 x 6 tactile switch in a hump on the top wall, at the right
-// end seen from the back (the display side), where the right index finger
-// falls. Inside, the battery reaches the top wall and nothing could hold the
-// switch, so it sits outside, in a pocket through the wall into the hump. It
-// goes in from inside, plunger up, legs bent 90 degrees towards its base
-// (into the case) through a notch on the lens side; crush ribs hold it. A
-// printed cap (part "cap") sits in the pocket over the plunger; its stem goes
-// through the hump's roof. The hump's lens side is at 45 degrees, so the
-// front still prints face down without supports.
+// Encoder: the KY-040 hangs from the top wall by its M7 nut alone (as in the
+// flight-radar project), shaft up through a hole; nothing else touches it.
+// It keeps clear air around it because two of its dimensions are estimates.
+//
+// Shutter: a 6 x 6 tactile switch, plunger up, in an open-topped pocket on a
+// holder that rises from the plate under the top wall, at the right end. It
+// drops in from the back (legs towards the back) and crush ribs hold it; the
+// pocket's floor takes the press. A round cap (part "cap") goes through a
+// hole in the top wall; its flange, inside, rests on the plunger and keeps it
+// from coming out.
 //
 // Export each part:
 //   openscad -o camera_front.stl camera_front.scad
 //   openscad -D 'part="mount"' -o camera_mount.stl camera_front.scad
 //   openscad -D 'part="cap"' -o shutter_cap.stl camera_front.scad
+//   openscad -D 'part="knob"' -o encoder_knob.stl camera_front.scad
 
 include <case_common.scad>
 
-part = "front";  // "front", "mount", "cap", "assembly" or "layout" (previews only)
+part = "front";  // "front", "mount", "cap", "knob", "assembly" or "layout" (previews only)
 
 /* ---------------- XIAO Sense (Seeed 3D model) ---------------- */
 // Outline of both boards, W x H. H runs from the expansion board's bottom
@@ -117,9 +122,10 @@ post_edge    = 1.0;           // post edge to the board edge (bottom) ...
 post_top_dx  = 7.0;           // ... top posts this far either side of the lens centre
 screw_d      = 1.8;           // pilot hole for an M2 self-tapping screw (drill the board 2.2)
 screw_len    = 8.0;           // pilot hole depth from the post top
-// Display pin header: 14 pins on one short end of the display PCB, 2.00 from
+pcb_x0       = 36.5;          // board's left edge: clear of the encoder's pins
+// Display pin header: 14 pins on the right end of the display PCB, 2.00 from
 // its edge, 8.38 behind the PCB back (MSP3520 drawing). The board has to stay
-// clear of that end on both sides.
+// clear of it.
 hdr_keepout  = 5.0;
 tft_back_parts = 3.0;         // tallest SMD part on the display PCB back
 
@@ -143,17 +149,18 @@ sw_z         = 9.0;           // switch centre depth (model Z, from the front fa
 insert_hole_d = 4.0;
 insert_len    = 4.0;   // insert length; the hole is 1 deeper (M3x12 screws reach 4.3 in)
 case_boss_d   = 8.0;   // boss diameter around the insert
-case_boss_z0  = 13.5;  // where the bosses' 45-degree undersides meet the walls: above the battery
+case_boss_z0  = 13.5;  // where the hanging boss's 45-degree underside meets the walls: above the charger
 
 /* ---------------- Holders ---------------- */
 rib_t        = 1.2;   // holder rib thickness
-// Battery 103450 lying on the plate against the wall opposite the switch,
-// centred along it. 54 x 34 x 10.9 until its width is measured (the user got
+// Battery 103450 lying on the plate right of the lens mount, centred along
+// the case's height. 54 x 34 x 10.9 until its width is measured (the user got
 // 29, the nominal cell is 34).
 bat_size     = [34.0, 54.0, 10.9];
 bat_fit      = 0.3;
+bat_x0       = 86.5;  // battery's left edge: just clear of the lens mount's collar
 bat_rib_h    = 3.0;
-bat_rib_len  = 10.0;  // L ribs at the battery's inner corners
+bat_rib_len  = 10.0;  // L ribs at the battery's corners
 // TP4056 USB-C charger: USB-C end against the switch's wall (model X = 0),
 // on two rails that clear the bottom of the board (the connector's shell tabs).
 tp_size      = [30.0, 17.0];  // with the USB-C sticking out (measured by the user) x width
@@ -166,30 +173,62 @@ tp_port_z    = 1.6;
 tp_port      = [10.0, 4.6];   // wall opening: the plug's metal shell (8.4 x 2.6) plus play
 tp_barb_len  = 6.0;           // barbs at the middle of the long sides
 tp_stop_t    = 1.6;           // stop wall behind the board
-// DS3231 module (ZS-042) in the corner above the charger, against the top
-// wall, clear of the switch's screws and nuts. Its back has the CR2032 holder,
-// so it sits on that; 8 total height is an estimate (measure).
-ds_size      = [38.0, 22.0, 8.0];
+// DS3231 module (ZS-042) standing up (long side vertical) against the top
+// wall, between the encoder's column and the XIAO. Its back has the CR2032
+// holder, so it sits on that; 8 total height is an estimate (measure).
+ds_size      = [22.0, 38.0, 8.0];
 ds_fit       = 0.3;
-ds_x0        = 4.5;           // board's left edge (switch nuts reach x = 4.1)
+ds_x0        = 36.8;          // board's left edge
 ds_rib_top   = 6.0;           // rib height above the plate (reaches its board edge)
+
+/* ---------------- Rotary encoder (KY-040) ---------------- */
+// The same module as the flight-radar project: Plaintron KY-040 drawing (PCB,
+// body) and the Alps EC11B15242AE sheet (bushing, shaft, nut). Shaft up; the
+// PCB lies flat under the top wall, its header edge towards the middle and
+// its long edge with the holes towards the front face.
+ky_pcb       = [26.0, 19.0];  // PCB: along the case (X) x across (Z)
+ky_t         = 2.0;           // PCB thickness (drawing 1.6, caliper ~2)
+ky_body_h    = 6.0;           // encoder body above the PCB (13.6 square)
+ky_under     = 2.5;           // solder joints under the PCB
+ky_pin_out   = 3.0;           // header pins + wires past the header edge
+ky_axis_hdr  = 14.0;          // shaft to the header edge (ESTIMATE: measure)
+ky_axis_hole = 11.0;          // shaft to the long edge with the holes (19 - 8; ESTIMATE: measure)
+ky_clear     = 2.5;           // air left of the module (covers the estimates)
+enc_z        = 14.5;          // shaft depth from the front face
+ec_bush_d    = 7.6;           // hole in the top wall for the M7 bushing
+ec_bush_l    = 7.0;           // bushing above the body
+ec_shaft     = [6.0, 4.5, 12.0];  // D shaft: diameter, across the flat, length above the bushing
+// To keep the knob low, the module sits under a pad that thickens the top
+// wall around the bushing (only the nut is left above the top), and the shaft
+// is cut down (it is 12 long; the D flat runs 10 from its tip).
+ky_pad       = 2.5;           // pad under the top wall: wall + pad = bushing - nut - 0.5
+ec_nut_t     = 2.0;           // M7 nut thickness (no washer)
+ec_shaft_cut = 6.5;           // shaft length above the bushing after cutting it
+
+/* ---------------- Encoder knob ---------------- */
+knob_d        = 24.0;
+knob_skin     = 1.6;   // material above the shaft tip
+knob_bore_fit = 0.4;   // play of the round bore (printed holes shrink)
+knob_flat_fit = 0.2;   // play at the D flat
+knob_skirt_gap = 0.7;  // knob to the top: more than the push-button travel (~0.5)
+knob_skirt_id = 13.0;  // skirt inside: clears the nut corners (10.4) and a washer up to ~12.6
+knob_grooves  = 48;    // knurling
 
 /* ---------------- Shutter ---------------- */
 // 6 x 6 tactile switch with two legs out of one side (estimated: measure).
 sh_body      = 6.0;    // body side
 sh_body_h    = 3.5;    // body height without the plunger
 sh_total_h   = 5.0;    // with the plunger
-sh_from_right = 12.6;  // switch centre from the right edge, seen from the back
-sh_z         = 18.0;   // switch centre depth (from the front face): above the battery
+sh_from_right = 11.0;  // switch centre from the right edge, seen from the back
+sh_z         = enc_z;  // in line with the encoder knob
 sh_fit       = 0.15;   // play around the body in the pocket
 sh_rib       = 0.25;   // crush ribs on the pocket's side walls (hold the switch)
-sh_leg_notch = [5.5, 1.2];  // notch for the bent legs: along the wall x depth
-sh_wall      = 3.35;   // hump side walls around the pocket
-sh_roof      = 1.2;    // hump roof over the cap's flange
-cap_flange   = [6.0, 0.8];  // cap flange: square side x thickness (slides in the pocket)
-cap_stem_d   = 4.5;    // cap stem through the roof (hole + 0.5)
-cap_proud    = 1.5;    // how far the cap stands out of the hump
-cap_gap      = 0.4;    // flange to roof: more than the switch's travel (0.25)
+sh_wall      = 1.2;    // holder walls around the pocket
+sh_floor     = 1.2;    // pocket floor under the switch base
+cap_d        = 12.0;   // cap, through the top wall (hole + 0.6)
+cap_flange   = [15.0, 1.0];  // flange inside the case: diameter x thickness
+cap_proud    = 3.0;    // how far the cap stands out of the top
+cap_gap      = 0.4;    // flange to the top wall: more than the switch's travel (0.25)
 
 /* ---------------- Board clips ---------------- */
 // The board is held in depth by barbs that snap over the main board's back
@@ -280,7 +319,6 @@ assert(pocket_h < body_h - 0.3, "module pocket would reach the module board");
 assert(pocket_h < sd_drop - 0.8, "module pocket walls would hit the microSD socket");
 assert(board_back_z < depth, "depth too small for the XIAO stack");
 // Solder board
-pcb_x0 = (case_outer[0] - pcb_board[0]) / 2;
 pcb_y0 = (case_outer[1] - pcb_board[1]) / 2;
 pcb_posts_xy = [
     [lens_c[0], pcb_y0 + post_d / 2 + post_edge],                                   // below the XIAO
@@ -296,7 +334,7 @@ function overlaps(a, b) = a[0] < b[1] && b[0] < a[1];
 assert(pcb_z > board_back_z + 1.2, "solder board too close to the XIAO's back (no room for its wires)");
 assert(pcb_z > plate_t + 10.9 + 0.5, "solder board would press on the battery (10.9 max)");
 assert(pcb_z + pcb_board_t < depth - tft_back_parts - 2.5, "no room between the solder board and the display back");
-assert(case_wall + case_fit + 2.00 + 1.27 + hdr_keepout < pcb_x0, "solder board would reach the display pin header");
+assert(pcb_x0 + pcb_board[0] + hdr_keepout < tft_hdr_x - 1.27, "solder board would reach the display pin header");
 assert(pcb_y0 >= case_wall + 0.5, "solder board too wide for the cavity");
 for (p = pcb_posts_xy) {
     span = [p[0] - post_d / 2 - 0.5, p[0] + post_d / 2 + 0.5];
@@ -318,12 +356,13 @@ assert(sw_z - sw_body[1] / 2 > plate_t + 0.5, "power switch body runs into the f
 assert(sw_z + sw_body[1] / 2 < depth - 8.38 - 1, "power switch would reach the display pin header");
 assert(case_wall + sw_depth < pcb_x0 - 1 || sw_z + sw_body[1] / 2 < pcb_z - 1, "power switch hits the solder board");
 
-// Case screw bosses
-// The insert hole bottom has to stay above the 45-degree underside under it.
-for (h = case_holes) let(d = [min(h[0], case_outer[0] - h[0]), min(h[1], case_outer[1] - h[1])] - [case_wall, case_wall])
+// Case screws: the first (bottom left, over the charger) hangs from the
+// corner walls; the others are posts from the plate.
+cs_hang = case_screws[0];
+let(d = cs_hang - [case_wall, case_wall])
     assert(depth - insert_len - 1.0 > case_boss_z0 + min(d) + insert_hole_d / 2 + 0.8,
-           "case screw insert hole breaks through the boss's underside");
-assert(case_boss_z0 > plate_t + bat_size[2] + 0.5, "case screw bosses come down onto the battery");
+           "case screw insert hole breaks through the hanging boss's underside");
+cs_posts = [for (i = [1 : len(case_screws) - 1]) case_screws[i]];
 assert(case_wall - case_lip_t - case_lip_fit >= 0.8, "rim too thin inside the lip rebate");
 
 // Holders. Nothing on the plate may reach the lens mount (collar and back disk).
@@ -333,22 +372,23 @@ function rect_dist(c, r) = norm([max(r[0][0] - c[0], 0, c[0] - r[1][0]), max(r[0
 function clear_y(x) = lens_c[1] + sqrt(max(0, collar_keep * collar_keep - pow(lens_c[0] - x, 2)));
 function clear_x(y) = lens_c[0] - sqrt(max(0, collar_keep * collar_keep - pow(lens_c[1] - y, 2)));
 
-bat_x0 = case_outer[0] - case_wall - bat_fit - bat_size[0];
+bat_x1 = bat_x0 + bat_size[0];
 bat_y0 = (case_outer[1] - bat_size[1]) / 2;
 bat_y1 = bat_y0 + bat_size[1];
 bat_end = bat_y0 - bat_fit - case_wall;   // room between a battery end and the wall
+// L ribs at the four corners: along the sides, and pads on the walls at the ends.
 bat_ribs = [
-    // L ribs at the inner corners: along the inner side, and pads on the walls at the ends
-    [[bat_x0 - bat_fit - rib_t, bat_y0 - bat_fit], [bat_x0 - bat_fit, bat_y0 + bat_rib_len], plate_t + bat_rib_h],
-    [[bat_x0 - bat_fit - rib_t, bat_y1 - bat_rib_len], [bat_x0 - bat_fit, bat_y1 + bat_fit], plate_t + bat_rib_h],
-    if (bat_end >= 0.8) each [
-        [[bat_x0 - bat_fit - rib_t, case_wall - 0.01], [bat_x0 + bat_rib_len, bat_y0 - bat_fit], plate_t + bat_rib_h],
-        [[bat_x0 - bat_fit - rib_t, bat_y1 + bat_fit], [bat_x0 + bat_rib_len, case_outer[1] - case_wall + 0.01], plate_t + bat_rib_h],
+    for (sx = [0, 1]) let(xs = sx == 0 ? [bat_x0 - bat_fit - rib_t, bat_x0 - bat_fit] : [bat_x1 + bat_fit, bat_x1 + bat_fit + rib_t],
+                          xe = sx == 0 ? [bat_x0 - bat_fit - rib_t, bat_x0 + bat_rib_len] : [bat_x1 - bat_rib_len, bat_x1 + bat_fit + rib_t]) each [
+        [[xs[0], bat_y0 - bat_fit], [xs[1], bat_y0 + bat_rib_len], plate_t + bat_rib_h],
+        [[xs[0], bat_y1 - bat_rib_len], [xs[1], bat_y1 + bat_fit], plate_t + bat_rib_h],
+        if (bat_end >= 0.8) each [
+            [[xe[0], case_wall - 0.01], [xe[1], bat_y0 - bat_fit], plate_t + bat_rib_h],
+            [[xe[0], bat_y1 + bat_fit], [xe[1], case_outer[1] - case_wall + 0.01], plate_t + bat_rib_h],
+        ],
     ],
 ];
-if (bat_x0 < lens_c[0] + collar_keep - 0.5)
-    echo(str("WARNING: the battery overlaps the lens mount's collar by ", lens_c[0] + mount_back_r - bat_x0,
-             " mm (at its middle, 2 mm off the plate): measure its width"));
+assert(bat_x0 > lens_c[0] + mount_back_r + 0.3, "the battery runs into the lens mount's collar");
 
 tp_x0 = case_wall + 0.2;          // the USB-C's face 0.2 off the wall
 tp_y0 = case_wall + tp_fit;
@@ -367,50 +407,78 @@ ds_x1 = ds_x0 + ds_size[0];
 sw_body_x1 = case_wall + sw_depth;          // the switch body and lugs end here
 sw_body_y1 = sw_y + sw_body[0] / 2;
 sw_nut_y1  = sw_y + sw_ear_pitch / 2 + 2.5;  // M2 nut on the top ear screw
+xiao_top_y = lens_c[1] + board[1] - lens_off[1] + 1.5;  // the XIAO's USB-C end, with the connector
 ds_ribs = [
-    // Left: above the switch's top nut
-    [[ds_x0 - ds_fit - rib_t, sw_nut_y1], [ds_x0 - ds_fit, case_outer[1] - case_wall + 0.01], plate_t + ds_rib_top],
-    // Bottom: past the switch body, short of the lens mount
-    [[sw_body_x1 + 1, ds_y0 - ds_fit - rib_t], [min(ds_x1, clear_x(ds_y0 - ds_fit - rib_t)), ds_y0 - ds_fit], plate_t + ds_rib_top],
-    // Right: above the lens mount
-    [[ds_x1 + ds_fit, max(ds_y0, clear_y(ds_x1 + ds_fit + rib_t))], [ds_x1 + ds_fit + rib_t, case_outer[1] - case_wall + 0.01], plate_t + ds_rib_top],
+    // Left
+    [[ds_x0 - ds_fit - rib_t, ds_y0 - ds_fit - rib_t], [ds_x0 - ds_fit, case_outer[1] - case_wall + 0.01], plate_t + ds_rib_top],
+    // Bottom, short of the lens mount
+    [[ds_x0 - ds_fit, ds_y0 - ds_fit - rib_t], [min(ds_x1, clear_x(ds_y0 - ds_fit)), ds_y0 - ds_fit], plate_t + ds_rib_top],
+    // Right: above the lens mount and the XIAO
+    [[ds_x1 + ds_fit, max(ds_y0, clear_y(ds_x1 + ds_fit + rib_t), xiao_top_y + 0.5)],
+     [ds_x1 + ds_fit + rib_t, case_outer[1] - case_wall + 0.01], plate_t + ds_rib_top],
 ];
 
 for (r = concat(bat_ribs, tp_ribs, ds_ribs))
     assert(rect_dist(lens_c, r) > mount_back_r + 0.3, str("holder rib hits the lens mount: ", r));
-// The board passes the top ear's nut (on the 0.5 ear plate, 1.6 thick); its left rib starts above it.
-assert(ds_y0 > sw_nut_y1 || ds_x0 > case_wall + 0.5 + 1.6 + 0.3, "DS3231 hits the switch's nuts");
-assert(ds_y0 - ds_fit - rib_t > sw_body_y1, "DS3231 bottom rib hits the switch body");
-assert(ds_y0 - ds_fit - rib_t > tp_y1 + tp_fit + rib_t, "DS3231 runs into the charger pocket");
+assert(ds_x0 - ds_fit - rib_t > tp_stop_x + tp_stop_t + 0.5, "DS3231 runs into the charger pocket");
+assert(ds_x0 - ds_fit - rib_t > sw_body_x1 + 0.5, "DS3231 runs into the power switch");
+assert(ds_x1 < lens_c[0] + board_rel[0] - 0.5, "DS3231 runs into the XIAO");
+assert(ds_x1 + ds_fit + rib_t < pcb_posts_xy[1][0] - post_d / 2 - 0.3, "DS3231 right rib hits a solder board post");
 assert(tp_stop_x + tp_stop_t < corner_o - corner_t - 0.5, "charger pocket hits the XIAO's L corners");
 assert(sw_y - sw_ear_len / 2 > tp_y1 + tp_fit + rib_t || sw_z - 2.2 > tp_board_z + tp_pcb_t + clip_zfit + clip_ramp,
        "charger pocket hits the switch's ears");
 assert(tp_board_z + tp_pcb_t + tp_port_z - tp_port[1] / 2 > plate_t + 0.5, "USB-C opening runs into the front plate");
 assert(ds_x1 + ds_fit + rib_t < key_span[0] - 0.5, "DS3231 right rib hits the key posts");
 
-// Shutter: the switch's base on the inner face of the top wall, its body and
-// the cap's flange in the pocket, the roof over them.
-sh_x        = case_outer[0] - sh_from_right;
-sh_pocket   = sh_body + 2 * sh_fit;
-sh_base_y   = case_outer[1] - case_wall;
-sh_plunger_y = sh_base_y + sh_total_h;               // plunger tip = cap flange bottom
-sh_roof_y   = sh_plunger_y + cap_flange[1] + cap_gap;  // underside of the roof
-sh_hump_top = sh_roof_y + sh_roof;
-sh_hump_w   = sh_pocket + 2 * sh_wall;
-sh_hump_z   = [sh_z - sh_pocket / 2 - sh_leg_notch[1] - 1.6, sh_z + sh_pocket / 2 + 1.6];
-cap_len     = sh_hump_top + cap_proud - sh_plunger_y;
-echo(str("Shutter hump stands ", sh_hump_top - case_outer[1], " mm out of the top; cap ", cap_proud, " more"));
+// Encoder: the module hangs from the inner face of the top wall.
+top_in  = case_outer[1] - case_wall;          // inner face of the top wall
+ky_x0   = case_wall + ky_clear;               // PCB's left edge (the header edge is on the right)
+enc_x   = ky_x0 + ky_pcb[0] - ky_axis_hdr;    // shaft
+ky_top  = top_in - ky_pad;                     // the encoder body bears here
+ky_y0   = ky_top - (ky_body_h + ky_t + ky_under);
+ky_box  = [[ky_x0, ky_y0, enc_z - ky_axis_hole], [ky_x0 + ky_pcb[0] + ky_pin_out, top_in, enc_z - ky_axis_hole + ky_pcb[1]]];
+assert(ky_box[0][2] > plate_t + 1, "encoder module too close to the front plate");
+assert(ky_box[1][2] < depth - 1, "encoder module too close to the seam");
+assert(ky_box[0][1] > sw_nut_y1 + 1, "encoder module hits the power switch");
+assert(ky_box[1][0] + 1.5 < ds_x0 - ds_fit - rib_t, "encoder module hits the DS3231's rib");
+assert(ky_box[1][0] + 2.0 < pcb_x0, "encoder module hits the solder board");
+assert(case_screws[1][1] + case_boss_d / 2 < ky_box[0][1] - 1, "case screw post hits the encoder module");
+bush_top  = ky_top + ec_bush_l;
+ky_pad_w  = 16.0;                                // pad side (the body is 13.6 square)
+assert(enc_x - ky_pad_w / 2 > case_wall && enc_z + ky_pad_w / 2 < depth - 1, "encoder pad too big");
+shaft_tip = bush_top + ec_shaft_cut;
+assert(bush_top - case_outer[1] >= ec_nut_t, "bushing too short for the nut over the thickened top");
+assert(ec_shaft_cut <= ec_shaft[2] && ec_shaft_cut >= 5, "cut the shaft to between 5 and its full length");
+knob_y0   = case_outer[1] + knob_skirt_gap;   // knob underside
+knob_h    = shaft_tip + knob_bore_fit + knob_skin - knob_y0;
+knob_cav  = bush_top + 0.5 - knob_y0;   // skirt cavity: over the bushing and the nut
+assert(knob_cav > case_outer[1] + ec_nut_t - knob_y0 + 0.3, "knob skirt too shallow for the nut");
+assert(enc_z + knob_d / 2 < depth + 7.9 + 1 && enc_z - knob_d / 2 > -1, "knob sticks out past the case");
+
+// Shutter: cap flange under the top wall, the plunger under it, the switch
+// base on the pocket floor.
+sh_x       = case_outer[0] - sh_from_right;
+sh_pocket  = sh_body + 2 * sh_fit;
+sh_tip_y   = top_in - cap_gap - cap_flange[1];     // plunger tip = flange underside
+sh_base_y  = sh_tip_y - sh_total_h;
+sh_box     = [[sh_x - sh_pocket / 2 - sh_wall, sh_base_y - sh_floor], [sh_x + sh_pocket / 2 + sh_wall, sh_base_y + sh_body_h]];
+cap_len    = case_outer[1] + cap_proud - sh_tip_y;
 assert(sh_pocket - 2 * sh_rib < sh_body, "shutter crush ribs do not grip the switch");
-assert(cap_flange[0] < sh_pocket - 0.2, "cap flange does not slide in the pocket");
-assert(cap_flange[0] > cap_stem_d + 0.5 + 0.6, "cap flange does not catch under the roof");
-assert(sh_hump_z[1] < depth - case_lip_h - 0.2 - 0.5, "shutter hump runs into the bezel's lip");
-// Inside the case only the bent legs come in, on the lens side of the pocket,
-// clear of the battery (below), the solder board (left) and the screw boss (right).
-sh_leg_z = sh_z - sh_pocket / 2 - sh_leg_notch[1];
-assert(sh_leg_z > plate_t + bat_size[2] + 0.5, "shutter legs come down onto the battery");
-assert(sh_x - sh_leg_notch[0] / 2 > pcb_x0 + pcb_board[0] + 0.5, "shutter legs hit the solder board");
-assert(sh_x + sh_hump_w / 2 < case_outer[0] - 1, "shutter hump hangs past the side");
-assert(sh_x + sh_leg_notch[0] / 2 < case_holes[3][0] - case_boss_d / 2 - 0.5, "shutter legs hit the corner screw boss");
+assert(cap_flange[0] > cap_d + 0.6 + 1.5, "cap flange does not catch under the top wall");
+assert(sh_base_y + sh_body_h < sh_tip_y - 0.3, "shutter holder walls reach the cap flange");
+assert(sh_box[0][0] > bat_x1 + bat_fit + rib_t + 0.5, "shutter holder hits the battery's ribs");
+assert(sh_x - cap_flange[0] / 2 > bat_x1 + bat_fit + 0.5, "cap flange over the battery");
+assert(sh_z + cap_flange[0] / 2 < depth - case_lip_h - 0.2 && sh_z + sh_pocket / 2 < depth - 1, "shutter too close to the seam");
+assert(case_screws[3][1] + case_boss_d / 2 < sh_box[0][1] - 0.5, "case screw post hits the shutter holder");
+assert(sh_box[1][0] < case_outer[0] - case_wall, "shutter holder past the right wall");
+// Case screw posts: the whole depth clear.
+for (c = cs_posts) {
+    r = case_boss_d / 2 + 0.3;
+    for (b = concat(bat_ribs, tp_ribs, ds_ribs, [[[case_wall, sw_y - sw_body[0] / 2], [sw_body_x1, sw_y + sw_body[0] / 2], 0]]))
+        assert(rect_dist(c, b) > r, str("case screw post hits ", b));
+    assert(c[0] - r > bat_x1 + bat_fit || c[0] + r < bat_x0 - bat_fit, "case screw post hits the battery");
+}
+assert(case_boss_z0 > tp_board_z + tp_pcb_t + 3.2 + 0.5, "hanging case screw boss comes down onto the charger");
 
 /* ---------------- Front ---------------- */
 module shell() {
@@ -449,11 +517,10 @@ module case_boss(h) {
 }
 
 module case_bosses() {
-    for (i = [0, 1], j = [0, 1]) {
-        c = [i == 0 ? case_wall : case_outer[0] - case_wall, j == 0 ? case_wall : case_outer[1] - case_wall];
-        hole = case_holes[i * 2 + j];
-        translate([c[0], c[1], 0]) mirror([i, 0, 0]) mirror([0, j, 0])
-            case_boss([abs(hole[0] - c[0]), abs(hole[1] - c[1])]);
+    translate([case_wall, case_wall, 0]) case_boss(cs_hang - [case_wall, case_wall]);
+    for (c = cs_posts) translate([c[0], c[1], plate_t - 0.01]) difference() {
+        cylinder(d = case_boss_d, h = depth - plate_t + 0.01);
+        translate([0, 0, depth - plate_t - insert_len - 1.0]) cylinder(d = insert_hole_d, h = insert_len + 1.1, $fn = 32);
     }
 }
 
@@ -548,61 +615,83 @@ module switch_cuts() {
             cylinder(d = sw_hole_d, h = case_wall + 0.02, $fn = 24);
 }
 
-// Shutter hump on the outside of the top wall: a block around the pocket,
-// with a 45-degree underside towards the front face.
-module shutter_hump() {
-    hull() {
-        translate([sh_x - sh_hump_w / 2, case_outer[1] - 0.01, sh_hump_z[0]])
-            cube([sh_hump_w, sh_hump_top - case_outer[1] + 0.01, sh_hump_z[1] - sh_hump_z[0]]);
-        translate([sh_x - sh_hump_w / 2, case_outer[1] - 0.01, sh_hump_z[0] - (sh_hump_top - case_outer[1])])
-            cube([sh_hump_w, 0.01, 0.01]);
-    }
-}
-
-// Pocket from the inner face of the top wall up to the roof (switch, then the
-// cap's flange), the stem hole through the roof and the notch for the legs.
-module shutter_cuts() {
+// Shutter holder: a block from the plate up to the pocket's top (open
+// towards the back, so the switch drops in and its legs come out there), a
+// floor under the switch base and crush ribs on the side walls.
+module shutter_holder() {
     p = sh_pocket;
-    translate([sh_x - p / 2, sh_base_y - 0.01, sh_z - p / 2]) cube([p, sh_roof_y - sh_base_y + 0.01, p]);
-    translate([sh_x, sh_roof_y - 0.01, sh_z]) rotate([-90, 0, 0]) cylinder(d = cap_stem_d + 0.5, h = sh_roof + 0.02, $fn = 48);
-    translate([sh_x - sh_leg_notch[0] / 2, sh_base_y - 0.01, sh_z - p / 2 - sh_leg_notch[1]])
-        cube([sh_leg_notch[0], 1.6, sh_leg_notch[1] + 0.01]);
+    difference() {
+        translate([sh_box[0][0], sh_box[0][1], plate_t - 0.01])
+            cube([sh_box[1][0] - sh_box[0][0], sh_box[1][1] - sh_box[0][1], sh_z + p / 2 - plate_t + 0.01]);
+        translate([sh_x - p / 2, sh_base_y, sh_z - p / 2]) cube([p, sh_body_h + 0.1, p + 1]);
+    }
+    for (s = [-1, 1], dz = [-1.5, 1.5])
+        intersection() {
+            translate([sh_x + s * p / 2, sh_base_y, sh_z + dz]) rotate([-90, 0, 0]) cylinder(r = sh_rib, h = sh_body_h, $fn = 12);
+            translate([sh_x - p / 2, sh_base_y, sh_z - p / 2]) cube([p, sh_body_h, p]);
+        }
 }
 
-// Crush ribs: two on each side wall (the ones along the wall), over the body only.
-module shutter_ribs() {
-    for (s = [-1, 1], dz = [-1.5, 1.5])
-        translate([sh_x + s * sh_pocket / 2, sh_base_y, sh_z + dz]) rotate([-90, 0, 0])
-            cylinder(r = sh_rib, h = sh_body_h, $fn = 12);
+// Pad under the top wall around the encoder's bushing (the body bears on it),
+// standing on the plate so it prints without overhangs.
+module encoder_pad() {
+    translate([enc_x - ky_pad_w / 2, ky_top, plate_t - 0.01])
+        cube([ky_pad_w, ky_pad + 0.01, enc_z + ky_pad_w / 2 - plate_t]);
+}
+
+// Holes in the top wall: the encoder's bushing and the shutter cap.
+module top_cuts() {
+    translate([enc_x, ky_top - 0.01, enc_z]) rotate([-90, 0, 0]) cylinder(d = ec_bush_d, h = case_wall + ky_pad + 0.02, $fn = 48);
+    translate([sh_x, top_in - 0.01, sh_z]) rotate([-90, 0, 0]) cylinder(d = cap_d + 0.6, h = case_wall + 0.02, $fn = 64);
 }
 
 module front() {
     difference() {
         union() {
             shell(); board_corners(); key_posts(); pcb_posts(); case_bosses();
-            ribs(bat_ribs); ribs(ds_ribs); tp_pocket(); shutter_hump();
+            ribs(bat_ribs); ribs(ds_ribs); tp_pocket(); shutter_holder(); encoder_pad();
         }
         translate([lens_c[0], lens_c[1], -0.01]) cylinder(r = ring_r + fit, h = plate_t + 0.02);
         switch_cuts();
         tp_port_cut();
-        shutter_cuts();
-    }
-    intersection() {   // ribs only inside the pocket
-        shutter_ribs();
-        translate([sh_x - sh_pocket / 2, sh_base_y, sh_z - sh_pocket / 2]) cube([sh_pocket, sh_body_h, sh_pocket]);
+        top_cuts();
     }
 }
 
-// Shutter cap, as printed: flange on the bed, stem up. Along +Y it goes
-// flange (on the plunger) -> stem through the roof.
+// Shutter cap, as printed: flange on the bed, then the round button.
 module shutter_cap() {
-    translate([-cap_flange[0] / 2, -cap_flange[0] / 2, 0]) cube([cap_flange[0], cap_flange[0], cap_flange[1]]);
-    cylinder(d = cap_stem_d, h = cap_len, $fn = 48);
+    cylinder(d = cap_flange[0], h = cap_flange[1], $fn = 64);
+    cylinder(d = cap_d, h = cap_len - 0.6, $fn = 64);
+    translate([0, 0, cap_len - 0.6]) cylinder(d1 = cap_d, d2 = cap_d - 1.2, h = 0.6, $fn = 64);
 }
 
-// The cap in place in the case (previews).
 module shutter_cap_placed() {
-    translate([sh_x, sh_plunger_y, sh_z]) rotate([-90, 0, 0]) shutter_cap();
+    translate([sh_x, sh_tip_y, sh_z]) rotate([-90, 0, 0]) shutter_cap();
+}
+
+// Encoder knob, upright (z = 0 its underside): knurled, a skirt that hides
+// the nut and the bushing, and a D bore for the shaft. Prints top down.
+module knob() {
+    r = knob_d / 2;
+    bore_r = (ec_shaft[0] + knob_bore_fit) / 2;
+    flat = ec_shaft[1] + knob_flat_fit - bore_r;   // flat's distance from the axis
+    difference() {
+        union() {
+            cylinder(r = r, h = knob_h - 0.8, $fn = 96);
+            translate([0, 0, knob_h - 0.8]) cylinder(r1 = r, r2 = r - 0.8, h = 0.8, $fn = 96);
+        }
+        for (i = [0 : knob_grooves - 1]) rotate(i * 360 / knob_grooves)
+            translate([r, 0, 1.5]) cylinder(d = 1.2, h = knob_h, $fn = 12);
+        translate([0, 0, -0.01]) cylinder(d = knob_skirt_id, h = knob_cav + 0.01, $fn = 64);
+        intersection() {
+            translate([0, 0, knob_cav - 0.01]) cylinder(r = bore_r, h = knob_h - knob_skin - knob_cav + 0.01, $fn = 48);
+            translate([-bore_r - 1, -bore_r - 1, knob_cav - 0.1]) cube([bore_r + 1 + flat, 2 * bore_r + 2, knob_h]);
+        }
+    }
+}
+
+module knob_placed() {
+    translate([enc_x, knob_y0, enc_z]) rotate([-90, 0, 0]) knob();
 }
 
 // Solder board with its screw holes (preview only).
@@ -680,9 +769,11 @@ module mount() {
 if (part == "front") front();
 else if (part == "mount") mount();
 else if (part == "cap") shutter_cap();
+else if (part == "knob") translate([0, 0, knob_h]) mirror([0, 0, 1]) knob();   // top down, as printed
 else if (part == "assembly") {
     front();
     color("crimson") shutter_cap_placed();
+    color("silver") knob_placed();
     // Mount in the hole, its ring standing ring_proud out of the front.
     color("dimgray") translate([lens_c[0], lens_c[1], -ring_proud]) mount();
 }
@@ -692,18 +783,26 @@ else if (part == "layout") {
     color("gold") front();
     color("dimgray") translate([lens_c[0], lens_c[1], -ring_proud]) mount();
     color("crimson") shutter_cap_placed();
-    // Shutter switch with its legs bent into the case
+    color("silver") knob_placed();
+    // Shutter switch, legs towards the back
     color("black") {
         translate([sh_x - sh_body / 2, sh_base_y, sh_z - sh_body / 2]) cube([sh_body, sh_body_h, sh_body]);
         translate([sh_x, sh_base_y + sh_body_h, sh_z]) rotate([-90, 0, 0]) cylinder(d = 3.5, h = sh_total_h - sh_body_h);
-        for (s = [-1, 1]) translate([sh_x + s * 2.25 - 0.35, sh_base_y - 3.5, sh_z - sh_body / 2 - 0.8]) cube([0.7, 4.3, 0.5]);
+        for (s = [-1, 1]) translate([sh_x + s * 2.25 - 0.35, sh_base_y + 0.5, sh_z + sh_body / 2]) cube([0.7, 0.5, 4.5]);
+    }
+    // KY-040: PCB, body, bushing and shaft
+    color("purple") {
+        translate([ky_box[0][0], ky_y0 + ky_under, ky_box[0][2]]) cube([ky_pcb[0], ky_t, ky_pcb[1]]);
+        translate([enc_x - 6.8, ky_y0 + ky_under + ky_t, enc_z - 6.8]) cube([13.6, ky_body_h, 13.6]);
+        translate([enc_x, ky_top, enc_z]) rotate([-90, 0, 0]) cylinder(d = 7, h = ec_bush_l);
+        translate([enc_x, ky_top, enc_z]) rotate([-90, 0, 0]) cylinder(d = ec_shaft[0], h = ec_bush_l + ec_shaft_cut);
     }
     // XIAO stack (main board back face at board_back_z)
     color("royalblue") translate([lens_c[0] + board_rel[0], lens_c[1] + board_rel[1], mount_z - ring_proud])
         cube([board[0], board[1], board_back_z - (mount_z - ring_proud)]);
-    // Battery 103450 (with its protection board), right side
+    // Battery 103450 (with its protection board), right of the lens
     color("orange") translate([bat_x0, bat_y0, plate_t]) cube(bat_size);
-    // DS3231 module (on its coin holder), top left
+    // DS3231 module (on its coin holder), standing up left of the XIAO
     color("steelblue") translate([ds_x0, ds_y0, plate_t]) cube(ds_size);
     // TP4056 charger on its rails, bottom left, USB-C in the switch's wall opening
     color("darkcyan") translate([tp_x0, tp_y0, tp_board_z]) cube([tp_size[0], tp_size[1], tp_pcb_t + 3.2]);
@@ -715,7 +814,6 @@ else if (part == "layout") {
     }
     // Solder board
     color("green", 0.55) pcb_board_preview();
-    // Display pin header zone at both short ends (where it may come in)
-    for (x = [case_wall + case_fit + 0.73, case_outer[0] - case_wall - case_fit - 3.27])
-        color("red", 0.6) translate([x, (case_outer[1] - 33.02) / 2 - 1.27, depth - 8.38]) cube([2.54, 35.56, 8.38]);
+    // Display pin header (right end)
+    color("red", 0.6) translate([tft_hdr_x - 1.27, (case_outer[1] - 33.02) / 2 - 1.27, depth - 8.38]) cube([2.54, 35.56, 8.38]);
 }
