@@ -247,11 +247,8 @@ cap_gap      = 0.4;    // flange to the top wall: more than the switch's travel 
 name_text    = "ESP-CAM";     // engraved on the top band (seen from the front)
 name_size    = 4.2;
 name_depth   = 0.5;
-panel_y1     = 41.0;   // top of the knurled panel; above it, the smooth top band
+panel_y1     = case_band_y1;  // top of the knurled panel (case_common.scad: depth and knurl too)
 panel_margin = 4.0;    // panel inset from the outline (and its corner radius)
-panel_depth  = 0.4;    // panel sunk into the face
-knurl_pitch  = 2.2;    // diamond knurl: crossed 45-degree V grooves
-knurl_depth  = 0.4;
 lens_clear   = 18.5;   // smooth face round the lens (the trim ring is 17 in radius)
 finder_pos   = [-30.0, 50.5];      // viewfinder window centre from the lens centre (model X)
 finder_size  = [15.0, 8.5, 0.4];   // outer recess: size and depth
@@ -725,20 +722,10 @@ module panel2d() difference() {
     translate([lens_c[0], lens_c[1]]) circle(r = lens_clear, $fn = 128);
 }
 
-// Crossed 45-degree V grooves (diamond knurl), centred on z = 0, clipped to the panel.
-module knurl() intersection() {
-    translate([0, 0, -1]) linear_extrude(2) panel2d();
-    union() for (a = [45, -45]) rotate([0, 0, a])
-        for (k = [-ceil(norm(case_outer) / knurl_pitch) : ceil(norm(case_outer) / knurl_pitch)])
-            translate([k * knurl_pitch, 0, 0]) rotate([0, 45, 0])
-                cube([knurl_depth * sqrt(2), 2 * norm(case_outer), knurl_depth * sqrt(2)], center = true);
-}
-
 // Everything sunk into the front face: the panel and its knurl, the
 // viewfinder window and the name (mirrored: it is read from the front).
 module face_details() {
-    translate([0, 0, -0.01]) linear_extrude(panel_depth + 0.01) panel2d();
-    translate([0, 0, panel_depth]) knurl();
+    case_knurled_panel() panel2d();
     translate([lens_c[0] + finder_pos[0], finder_pos[1], 0]) {
         translate([0, 0, -0.01]) linear_extrude(finder_size[2] + 0.01) offset(r = 2) square([finder_size[0] - 4, finder_size[1] - 4], center = true);
         translate([0, 0, -0.01]) linear_extrude(finder_win[2] + 0.01) offset(r = 1) square([finder_win[0] - 2, finder_win[1] - 2], center = true);

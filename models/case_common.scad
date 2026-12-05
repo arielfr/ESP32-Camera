@@ -73,3 +73,26 @@ case_csk_d   = 6.4;   // countersink at the face (6.0 head + play), 90 degrees
 case_lip_t   = 1.0;   // lip thickness (outer part of the wall)
 case_lip_h   = 1.5;   // lip height past the seam
 case_lip_fit = 0.15;  // radial play between the lip and the rebate
+
+// Styling shared by both halves: a knurled panel sunk into the face below a
+// smooth top band (the band's line runs round the camera at the same height).
+case_band_y1  = 41.0;  // top of the knurled panels
+panel_depth   = 0.4;   // panel sunk into the face
+knurl_pitch   = 2.2;   // diamond knurl: crossed 45-degree V grooves
+knurl_depth   = 0.4;
+
+// Crossed 45-degree V grooves (diamond knurl), centred on z = 0, clipped to
+// the 2D children.
+module case_knurl() intersection() {
+    translate([0, 0, -1]) linear_extrude(2) children();
+    union() for (a = [45, -45]) rotate([0, 0, a])
+        for (k = [-ceil(norm(case_outer) / knurl_pitch) : ceil(norm(case_outer) / knurl_pitch)])
+            translate([k * knurl_pitch, 0, 0]) rotate([0, 45, 0])
+                cube([knurl_depth * sqrt(2), 2 * norm(case_outer), knurl_depth * sqrt(2)], center = true);
+}
+
+// A knurled panel sunk into the face at z = 0 (the 2D children are its outline).
+module case_knurled_panel() {
+    translate([0, 0, -0.01]) linear_extrude(panel_depth + 0.01) children();
+    translate([0, 0, panel_depth]) case_knurl() children();
+}

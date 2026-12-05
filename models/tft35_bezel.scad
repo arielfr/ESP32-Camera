@@ -60,6 +60,14 @@ window_margin = 0.5;
 // pixels (the touch area starts right at the active area).
 window_chamfer = 1.5;
 
+/* ---------------- Styling ---------------- */
+// Knurled panels on the blind bands beside the display, below the smooth top
+// band (the same line and knurl as the front: case_common.scad). The right
+// one is where the thumb rests.
+band_margin  = 4.0;    // panel inset from the outline (and its corner radius)
+band_gap     = 6.0;    // smooth face between each panel and the window
+screw_island = 5.0;    // smooth face round each case screw
+
 $fn = 64;
 
 /* ---------------- Derived ---------------- */
@@ -86,7 +94,21 @@ assert(tft_x0 - fit - end_rib_t > wall_t && tft_x0 + pcb[0] + fit + end_rib_t < 
 // echo(screw_len - (wall_h - 0.2)) has to be about the insert length (4).
 echo(str("Case screws: M3 countersunk x 12 reach ", 12 - (wall_h - 0.2), " mm into the front"));
 
+win_x = [tft_x0 + aa_x0 - window_margin - window_chamfer, tft_x0 + aa_x0 + aa_size[0] + window_margin + window_chamfer];
+// The knurl can run over the display bosses: the insert holes stop 1.8 under the face.
+assert(plate_t + boss_h - insert_len - 0.5 > panel_depth + knurl_depth + 0.6, "knurl runs into the display inserts");
+
 /* ---------------- Model ---------------- */
+module band_panels2d() difference() {
+    union() {
+        translate([band_margin, band_margin]) offset(r = band_margin) offset(delta = -band_margin)
+            square([win_x[0] - band_gap - band_margin, case_band_y1 - band_margin]);
+        translate([win_x[1] + band_gap, band_margin]) offset(r = band_margin) offset(delta = -band_margin)
+            square([outer[0] - band_margin - win_x[1] - band_gap, case_band_y1 - band_margin]);
+    }
+    for (c = case_screws) translate(c) circle(r = screw_island, $fn = 64);
+}
+
 module window() {
     w0 = aa_size + [2 * window_margin, 2 * window_margin];
     p0 = [tft_x0 + aa_x0 - window_margin, tft_y0 + aa_y0 - window_margin];
@@ -131,6 +153,7 @@ module bezel() {
             for (c = case_screws) translate([c[0], c[1], plate_t - 0.01]) cylinder(d = tube_d, h = wall_h - plate_t + 0.01);
         }
         window();
+        case_knurled_panel() band_panels2d();
         // Display screw inserts, blind from the back of each boss.
         for (h = holes) translate([tft_x0 + h[0], tft_y0 + h[1], plate_t + boss_h - insert_len - 0.5])
             cylinder(d = insert_hole_d, h = insert_len + 0.5 + 0.01);

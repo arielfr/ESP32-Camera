@@ -20,7 +20,7 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 
 **Forma (2026-12-05):** la caja es más ancha que la pantalla (140 en lugar de 102,6, el mismo alto), como una cámara de rollo con una perilla en cada punta de la tapa de arriba. La pantalla y el lente van centrados; a cada costado de la pantalla queda una franja ciega. Mirando desde atrás (del lado de la pantalla): a la izquierda, el encoder colgado de la tapa con su perilla arriba; a la derecha, el disparador. Se eligió más ancha que más alta porque el KY-040 no entra debajo de la tapa de la caja anterior (cuelga 10,5 y ocupa 26 × 19) y una torre o una tapa elevada quedaban mal.
 
-**Estilo (2026-12-05), todo de un color:** esquinas redondeadas (R6) y el borde de las dos caras redondeado (R2). En el frente: un panel moleteado (rombos) hundido abajo y a los costados del lente, con una franja lisa arriba; una ventanita de visor y el nombre grabados en la franja (`name_text`, por defecto "ESP-CAM"); un aro moleteado alrededor del lente (pieza aparte, pegada); un anclaje de correa a cada costado y un anillo alrededor del disparador. Se descartaron, por feos o por pedido del usuario: el bicolor, la empuñadura saliente y la caja más fina (que obligaba a desoldar el EC11 del KY-040, sacar la placa perforada y soldar cables a la pantalla). La profundidad queda en 33.
+**Estilo (2026-12-05), todo de un color:** esquinas redondeadas (R6) y el borde de las dos caras redondeado (R2). En el frente: un panel moleteado (rombos) hundido abajo y a los costados del lente, con una franja lisa arriba; una ventanita de visor y el nombre grabados en la franja (`name_text`, por defecto "ESP-CAM"); un aro moleteado alrededor del lente (pieza aparte, pegada); un anclaje de correa a cada costado y un anillo alrededor del disparador. Atrás, las dos franjas ciegas al costado de la pantalla llevan el mismo moleteado, debajo de la misma línea (la de la derecha es donde apoya el pulgar). Se descartaron, por feos o por pedido del usuario: el bicolor, la empuñadura saliente y la caja más fina (que obligaba a desoldar el EC11 del KY-040, sacar la placa perforada y soldar cables a la pantalla). La profundidad queda en 33.
 
 **Coordenadas** (las dos piezas, `case_common.scad`): X a lo largo de la caja, de izquierda a derecha visto desde atrás; Y hacia arriba; origen en la esquina de abajo a la izquierda del contorno. El frente mide Z desde su cara de adelante hacia adentro; el marco, desde su cara (la de atrás de la cámara) hacia adentro. El marco es el frente espejado solo en Z, así que X e Y son las mismas.
 
@@ -62,6 +62,7 @@ Con `-D 'part="assembly"'` se ve el frente con el soporte, el capuchón, la peri
 - **Pantalla:** el PCB queda detrás de la placa, ubicado por las paredes de arriba y de abajo y por dos costillas en sus extremos cortos. El header de pines queda a la **derecha** (visto desde atrás): la ventana está centrada en la caja y el área activa no está centrada en el PCB, así que la pantalla entra de una sola forma.
 - Ventana = área activa + 0,5 por lado, con chaflán de 45° de 1,5 en la cara para que el dedo llegue a los píxeles del borde.
 - 4 postes, uno por agujero del PCB, que apoyan sobre la cara de adelante del PCB. Alto = vidrio (4,2) + 0,1, para que el PCB nunca apriete el vidrio. Están recortados donde tocarían el vidrio. Llevan insertos M3 de calor desde atrás; la pantalla se atornilla con M3 × 6 por los agujeros del PCB.
+- **Paneles moleteados** en las dos franjas ciegas, como los del frente y hasta la misma altura (y = 41, `case_band_y1`), separados 6 de la ventana y con un círculo liso de R5 alrededor de cada tornillo. Pueden pasar sobre los postes de la pantalla: sus insertos terminan 1,8 debajo de la cara y el moleteado llega a 0,8.
 - **Tornillos de la caja:** 4 tubos de Ø7 en las franjas ciegas, de la placa a la unión, con agujero pasante de Ø3,4 y avellanado a 90° (Ø6,4) en la cara; la cabeza queda 0,2 hundida.
 - Se imprime boca abajo (la cara sobre la cama), sin soportes.
 
@@ -76,6 +77,8 @@ Parámetros por defecto:
 | `boss_d` (diámetro del poste) | 7,5 | |
 | `insert_hole_d` / `insert_len` | 4,0 / 4,0 | Insertos M3 de la pantalla (4,6–5,0 de diámetro exterior: agujero ~0,5 menor). Agujero ciego de `insert_len` + 0,5 |
 | `tube_d` / `end_rib_t` | 7,0 / 1,2 | Tubos de los tornillos de la caja; costillas en los extremos del PCB |
+| `band_margin` / `band_gap` / `screw_island` | 4 / 6 / 5 | Paneles moleteados de atrás: margen y radio de sus esquinas, separación con la ventana, círculo liso alrededor de cada tornillo |
+| `case_band_y1` / `panel_depth` / `knurl_pitch` / `knurl_depth` (en `case_common.scad`) | 41 / 0,4 / 2,2 / 0,4 | Moleteado de las dos piezas: borde de arriba de los paneles, profundidad del panel, paso y profundidad de los surcos |
 | `case_len` (en `case_common.scad`) | 140,0 | Largo de la caja. El alto sale de la pantalla |
 | `case_r` / `case_fillet` (en `case_common.scad`) | 6,0 / 2,0 | Radio de las esquinas; borde redondeado de las dos caras (no más que la placa) |
 | `case_screws` (en `case_common.scad`) | (6,5; 6,5), (14; 40,5), (133,5; 6,5), (126; 40,5) | Tornillos de la caja. Cada lugar está libre en toda la profundidad del frente, salvo el de abajo a la izquierda, que está sobre el TP4056 |
@@ -192,8 +195,7 @@ Parámetros por defecto:
 | `sh_fit` / `sh_rib` / `sh_wall` / `sh_floor` | 0,15 / 0,25 / 1,2 / 1,2 | Juego del cuerpo en el bolsillo; nervios de apriete; paredes y piso del soporte |
 | `cap_d` / `cap_flange` / `cap_proud` / `cap_gap` | 12 / 15 × 1 / 3,0 / 0,4 | Capuchón: botón (agujero + 0,6), reborde, cuánto sobresale de la tapa, juego con la tapa |
 | `name_text` / `name_size` / `name_depth` | "ESP-CAM" / 4,2 / 0,5 | Nombre grabado en la franja de arriba |
-| `panel_y1` / `panel_margin` / `panel_depth` / `lens_clear` | 41 / 4 / 0,4 / 18,5 | Panel moleteado: borde de arriba, margen y radio de sus esquinas, profundidad, círculo liso alrededor del lente |
-| `knurl_pitch` / `knurl_depth` | 2,2 / 0,4 | Moleteado: paso y profundidad de los surcos |
+| `panel_margin` / `lens_clear` | 4 / 18,5 | Panel moleteado: margen y radio de sus esquinas, círculo liso alrededor del lente (alto, profundidad y moleteado en `case_common.scad`) |
 | `finder_pos` / `finder_size` / `finder_win` | (−30; 50,5) / 15 × 8,5 × 0,4 / 11 × 4,6 × 1,0 | Visor: centro (X desde el lente), rebaje y ventana |
 | `lug_y` / `lug` / `lug_hole` | 50,5 / 5 × 3,5 × 8 / 3,2 | Anclajes de correa: altura, tamaño (hacia afuera × espesor × alto), agujero |
 | `sh_collar` | Ø16 × 1,0 | Anillo del disparador |
