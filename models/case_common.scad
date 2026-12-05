@@ -21,6 +21,23 @@ case_len  = 140.0;           // outline length: the display plus room for the en
 case_cavity = [case_len - 2 * case_wall, tft_pcb[1] + 2 * case_fit];
 case_outer  = case_cavity + [2 * case_wall, 2 * case_wall];  // 140 x 60.94
 
+// Shape: rounded corners seen from the back or the front, and a rounded edge
+// where the sides meet the camera's front face and its back face.
+case_r      = 6.0;   // corner radius of the outline
+case_fillet = 2.0;   // fillet on the front and back face edges (<= the plate thickness)
+
+// The outline, shrunk by `inset` (rounded corners stay concentric).
+module case_outline2d(inset = 0)
+    offset(r = case_r - inset) offset(delta = -case_r) square(case_outer);
+
+// The outline extruded to height h, with the edge at z = 0 filleted.
+module case_body(h) hull() {
+    for (t = [0 : 10 : 90])
+        translate([0, 0, case_fillet * (1 - cos(t))])
+            linear_extrude(0.01) case_outline2d(case_fillet * (1 - sin(t)));
+    translate([0, 0, h - 0.01]) linear_extrude(0.01) case_outline2d(0);
+}
+
 // Display position: the visible window (the LCD's active area, which is not
 // centred on its PCB) is centred on the case. Its pin header is at the right
 // end; the module only fits that way round (the window would be off otherwise).
@@ -38,11 +55,12 @@ tft_hole_pitch = [92.00, 49.50]; // hole centre to centre
 // Case screws: M3 countersunk (ISO 10642 / DIN 7991) x 12 from the bezel's
 // face, in its blind bands beside the display, into heat-set inserts in the
 // front. Two per side; each spot is clear through the whole depth (or above
-// the charger, for the bottom left one).
+// the charger, for the bottom left one). The bottom ones keep their
+// countersinks clear of the rounded corners and the face fillet.
 case_screws = [
-    [case_wall + 3.3, case_wall + 3.72],                  // bottom left (over the charger)
+    [6.5, 6.5],                                           // bottom left (over the charger)
     [14.0, 40.5],                                         // left, under the encoder
-    [case_outer[0] - case_wall - 3.3, case_wall + 3.72],  // bottom right
+    [case_outer[0] - 6.5, 6.5],                           // bottom right
     [case_outer[0] - 14.0, 40.5],                         // right, under the shutter
 ];
 case_screw_d = 3.4;   // clearance hole

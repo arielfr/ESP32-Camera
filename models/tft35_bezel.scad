@@ -79,6 +79,7 @@ assert(csk_h < plate_t - 0.3, "countersink deeper than the front plate");
 for (c = case_screws)
     assert(c[0] + tube_d / 2 < tft_x0 - fit - end_rib_t + 0.5 || c[0] - tube_d / 2 > tft_x0 + pcb[0] + fit + end_rib_t - 0.5,
            "case screw tube runs into the display");
+assert(case_fillet <= plate_t, "face fillet deeper than the plate");
 assert(tft_x0 - fit - end_rib_t > wall_t && tft_x0 + pcb[0] + fit + end_rib_t < outer[0] - wall_t,
        "display does not fit between the walls");
 // Screw tip past the seam (the PCB back), with the head 0.2 under the face:
@@ -105,21 +106,18 @@ module glass_keepout() {
 
 module bezel() {
     w = wall_t;
+    intersection() {
+    case_body(wall_h + case_lip_h);
     difference() {
         union() {
-            // Plate.
-            cube([outer[0], outer[1], plate_t]);
-            // Perimeter wall.
+            // Plate and perimeter wall (rounded outline, face edge filleted).
             difference() {
-                cube([outer[0], outer[1], wall_h]);
-                translate([w, w, plate_t - 0.01]) cube([outer[0] - 2 * w, outer[1] - 2 * w, wall_h]);
+                case_body(wall_h);
+                translate([0, 0, plate_t - 0.01]) linear_extrude(wall_h) case_outline2d(w);
             }
             // Lip past the PCB back, over the front's rebate.
-            difference() {
-                translate([0, 0, wall_h - 0.01]) cube([outer[0], outer[1], case_lip_h + 0.01]);
-                translate([case_lip_t, case_lip_t, wall_h - 0.1])
-                    cube([outer[0] - 2 * case_lip_t, outer[1] - 2 * case_lip_t, case_lip_h + 1]);
-            }
+            translate([0, 0, wall_h - 0.01]) linear_extrude(case_lip_h + 0.01)
+                difference() { case_outline2d(0); case_outline2d(case_lip_t); }
             // Ribs at the display PCB's short ends.
             for (x = [tft_x0 - fit - end_rib_t, tft_x0 + pcb[0] + fit])
                 translate([x, w - 0.01, plate_t - 0.01]) cube([end_rib_t, outer[1] - 2 * w + 0.02, wall_h - plate_t + 0.01]);
@@ -141,6 +139,7 @@ module bezel() {
             cylinder(d = case_screw_d, h = wall_h + 0.02, $fn = 32);
             cylinder(d1 = case_csk_d, d2 = case_screw_d, h = csk_h, $fn = 32);
         }
+    }
     }
 }
 

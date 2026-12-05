@@ -148,7 +148,7 @@ TFT, touch and SD share one SPI bus (`SPI2_HOST`), so every access in the firmwa
 
 ## 3D Printable Parts
 
-Models, their parameters and the component dimensions used to design them are documented in [`models/README.md`](models/README.md) (in Spanish). The case of the original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository. The case (140 × 61 × 33, wider than the display, with the encoder knob and the shutter on top like a film camera) is designed but not test-printed yet.
+Models, their parameters and the component dimensions used to design them are documented in [`models/README.md`](models/README.md) (in Spanish). The case of the original 2.0" ST7789 build was removed from this fork; it lives in the upstream repository. The case (140 × 61 × 33, wider than the display, with the encoder knob and the shutter on top like a film camera; rounded, with a knurled front panel) is designed but not test-printed yet.
 
 ### Case for the 3.5" display (not test-printed yet)
 
@@ -162,6 +162,7 @@ Two halves that share an outline ([`case_common.scad`](models/case_common.scad))
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
 | [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
 | [`shutter_cap.stl`](models/shutter_cap.stl) | Shutter button: goes through the top over the 6 × 6 tactile switch |
+| [`lens_trim.stl`](models/lens_trim.stl) | Knurled trim ring glued round the lens |
 | [`encoder_knob.stl`](models/encoder_knob.stl) | Low knurled knob (11 mm above the top) for the encoder's D shaft cut to 6.5 mm, with a skirt that hides the nut |
 
 **Assembly:** 4× M3 heat-set inserts (4 mm long, 4.0 mm hole) in the front's posts and 4× M3 × 12 countersunk screws (ISO 10642 / DIN 7991) from the back, through the bezel's blind bands. The bezel's lip fits a rebate on the front's rim so the parts self-align. Measure your modules (see [`models/README.md`](models/README.md)) and adjust the parameters before printing.

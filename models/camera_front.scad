@@ -68,15 +68,25 @@
 // hole in the top wall; its flange, inside, rests on the plunger and keeps it
 // from coming out.
 //
+// Styling (all in one colour): rounded corners and a filleted front edge
+// (case_common.scad); a knurled panel sunk into the front, round the lens and
+// below the smooth top band; a recessed viewfinder window and the camera's
+// name engraved on the band; a strap lug on each side; a collar round the
+// shutter button; and a knurled trim ring round the lens (part "trim", glued
+// on), so the eye sits in a short barrel. The front still prints face down:
+// everything on the face is sunk into it; the lugs and the collar want
+// supports.
+//
 // Export each part:
 //   openscad -o camera_front.stl camera_front.scad
 //   openscad -D 'part="mount"' -o camera_mount.stl camera_front.scad
 //   openscad -D 'part="cap"' -o shutter_cap.stl camera_front.scad
 //   openscad -D 'part="knob"' -o encoder_knob.stl camera_front.scad
+//   openscad -D 'part="trim"' -o lens_trim.stl camera_front.scad
 
 include <case_common.scad>
 
-part = "front";  // "front", "mount", "cap", "knob", "assembly" or "layout" (previews only)
+part = "front";  // "front", "mount", "cap", "knob", "trim", "assembly" or "layout" (previews only)
 
 /* ---------------- XIAO Sense (Seeed 3D model) ---------------- */
 // Outline of both boards, W x H. H runs from the expansion board's bottom
@@ -149,7 +159,7 @@ sw_z         = 9.0;           // switch centre depth (model Z, from the front fa
 insert_hole_d = 4.0;
 insert_len    = 4.0;   // insert length; the hole is 1 deeper (M3x12 screws reach 4.3 in)
 case_boss_d   = 8.0;   // boss diameter around the insert
-case_boss_z0  = 13.5;  // where the hanging boss's 45-degree underside meets the walls: above the charger
+case_boss_z0  = 12.5;  // where the hanging boss's 45-degree underside meets the walls: above the charger
 
 /* ---------------- Holders ---------------- */
 rib_t        = 1.2;   // holder rib thickness
@@ -232,6 +242,28 @@ cap_d        = 12.0;   // cap, through the top wall (hole + 0.6)
 cap_flange   = [15.0, 1.0];  // flange inside the case: diameter x thickness
 cap_proud    = 3.0;    // how far the cap stands out of the top
 cap_gap      = 0.4;    // flange to the top wall: more than the switch's travel (0.25)
+
+/* ---------------- Styling ---------------- */
+name_text    = "ESP-CAM";     // engraved on the top band (seen from the front)
+name_size    = 4.2;
+name_depth   = 0.5;
+panel_y1     = 41.0;   // top of the knurled panel; above it, the smooth top band
+panel_margin = 4.0;    // panel inset from the outline (and its corner radius)
+panel_depth  = 0.4;    // panel sunk into the face
+knurl_pitch  = 2.2;    // diamond knurl: crossed 45-degree V grooves
+knurl_depth  = 0.4;
+lens_clear   = 18.5;   // smooth face round the lens (the trim ring is 17 in radius)
+finder_pos   = [-30.0, 50.5];      // viewfinder window centre from the lens centre (model X)
+finder_size  = [15.0, 8.5, 0.4];   // outer recess: size and depth
+finder_win   = [11.0, 4.6, 1.0];   // window: size and depth (glue a dark insert in, if you like)
+lug_y        = 50.5;   // strap lugs: height on the side walls
+lug          = [5.0, 3.5, 8.0];    // out from the wall, thickness (Y), height (Z)
+lug_hole     = 3.2;
+sh_collar    = [16.0, 1.0];        // shutter collar: diameter, height on the top
+trim_d       = 34.0;   // lens trim ring: outer diameter
+trim_h       = [1.6, 2.2];         // knurled band height, inner lip height
+trim_lip_d   = 30.0;
+trim_notches = 72;
 
 /* ---------------- Board clips ---------------- */
 // The board is held in depth by barbs that snap over the main board's back
@@ -394,15 +426,19 @@ bat_ribs = [
 assert(bat_x0 > lens_c[0] + mount_back_r + 0.3, "the battery runs into the lens mount's collar");
 
 tp_x0 = case_wall + 0.2;          // the USB-C's face 0.2 off the wall
-tp_y0 = case_wall + tp_fit;
+// The board sits in the bottom left corner, which is rounded inside (radius
+// case_r - case_wall): its corner has to clear the curve.
+in_r  = case_r - case_wall;
+tp_y0 = case_wall + in_r - sqrt(in_r * in_r - pow(in_r - (tp_x0 - case_wall), 2)) + tp_fit + rib_t;
 tp_y1 = tp_y0 + tp_size[1];
 tp_board_z = plate_t + tp_rail_h;
 tp_stop_x = tp_x0 + tp_size[0] + tp_fit;
 tp_ribs = [
     // Stop wall behind the board, taking the plug's push
-    [[tp_stop_x, case_wall - 0.01], [tp_stop_x + tp_stop_t, tp_y1 + tp_fit + rib_t], tp_board_z + tp_pcb_t + 1.0],
-    // Inner side rib, carrying a barb
+    [[tp_stop_x, tp_y0 - tp_fit - rib_t], [tp_stop_x + tp_stop_t, tp_y1 + tp_fit + rib_t], tp_board_z + tp_pcb_t + 1.0],
+    // Side ribs, each carrying a barb
     [[tp_x0 + 3, tp_y1 + tp_fit], [tp_stop_x + 0.01, tp_y1 + tp_fit + rib_t], tp_board_z + tp_pcb_t + clip_zfit + clip_ramp],
+    [[tp_x0 + 3, tp_y0 - tp_fit - rib_t], [tp_stop_x + 0.01, tp_y0 - tp_fit], tp_board_z + tp_pcb_t + clip_zfit + clip_ramp],
 ];
 
 ds_y0 = case_outer[1] - case_wall - ds_fit - ds_size[1];
@@ -476,6 +512,18 @@ assert(sh_x - cap_flange[0] / 2 > bat_x1 + bat_fit + 0.5, "cap flange over the b
 assert(sh_z + cap_flange[0] / 2 < depth - case_lip_h - 0.2 && sh_z + sh_pocket / 2 < depth - 1, "shutter too close to the seam");
 assert(case_screws[3][1] + case_boss_d / 2 < sh_box[0][1] - 0.5, "case screw post hits the shutter holder");
 assert(sh_box[1][0] < case_outer[0] - case_wall, "shutter holder past the right wall");
+// Styling
+assert(panel_depth + knurl_depth < plate_t - 0.8, "knurl leaves the front plate too thin");
+assert(max(name_depth, finder_win[2]) < plate_t - 0.8, "engraving leaves the front plate too thin");
+assert(lens_clear > trim_d / 2 + 0.5, "the knurled panel runs under the lens trim");
+assert(trim_lip_d < trim_d && 2 * (ring_r + fit) < trim_lip_d - 2, "lens trim too thin");
+assert(trim_h[1] - ring_proud > 0.5, "lens trim lower than the lens ring");
+assert(lug_y + lug[1] / 2 < case_outer[1] - case_r && lug_y - lug[1] / 2 > case_r, "strap lug on the rounded corner");
+assert(lug_y - lug[1] / 2 > sw_y + sw_ear_len / 2 + 0.5, "strap lug over the power switch's ears");
+// The case screws' countersinks in the bezel stay off the face fillet.
+for (c = case_screws) assert(min(c[0], case_outer[0] - c[0], c[1], case_outer[1] - c[1]) - case_csk_d / 2 > case_fillet,
+                             "case screw countersink on the face fillet");
+
 // Case screw posts: the whole depth clear.
 for (c = cs_posts) {
     r = case_boss_d / 2 + 0.3;
@@ -489,14 +537,11 @@ assert(case_boss_z0 > tp_board_z + tp_pcb_t + 3.2 + 0.5, "hanging case screw bos
 module shell() {
     r = case_lip_t + case_lip_fit;
     difference() {
-        cube([case_outer[0], case_outer[1], depth]);
-        translate([case_wall, case_wall, plate_t])
-            cube([case_cavity[0], case_cavity[1], depth]);
+        case_body(depth);
+        translate([0, 0, plate_t]) linear_extrude(depth) case_outline2d(case_wall);
         // Rebate for the bezel's lip: the outer part of the rim.
-        translate([0, 0, depth - case_lip_h - 0.2]) difference() {
-            translate([-1, -1, 0]) cube([case_outer[0] + 2, case_outer[1] + 2, case_lip_h + 1]);
-            translate([r, r, -0.5]) cube([case_outer[0] - 2 * r, case_outer[1] - 2 * r, case_lip_h + 2]);
-        }
+        translate([0, 0, depth - case_lip_h - 0.2]) linear_extrude(case_lip_h + 1)
+            difference() { offset(delta = 1) case_outline2d(0); case_outline2d(r); }
     }
 }
 
@@ -545,7 +590,7 @@ module tp_pocket() {
     // Rails (the stop wall and the rib are already there)
     for (y = [tp_y0, tp_y1 - 1.5])
         translate([tp_x0 + 3, y, plate_t - 0.01]) cube([tp_size[0] - 3, 1.5, tp_rail_h + 0.01]);
-    translate([xm, case_wall, catch_z]) barb_x(tp_barb_len, tp_y0 - case_wall + clip_barb);
+    translate([xm, tp_y0 - tp_fit, catch_z]) barb_x(tp_barb_len);
     translate([xm, tp_y1 + tp_fit, catch_z]) mirror([0, 1, 0]) barb_x(tp_barb_len);
 }
 
@@ -654,14 +699,92 @@ module top_cuts() {
 module front() {
     difference() {
         union() {
-            shell(); board_corners(); key_posts(); pcb_posts(); case_bosses();
-            ribs(bat_ribs); ribs(ds_ribs); tp_pocket(); shutter_holder(); encoder_pad();
+            intersection() {
+                union() {
+                    shell(); board_corners(); key_posts(); pcb_posts(); case_bosses();
+                    ribs(bat_ribs); ribs(ds_ribs); tp_pocket(); shutter_holder(); encoder_pad();
+                }
+                case_body(depth);
+            }
+            lugs();
+            shutter_collar();
         }
         translate([lens_c[0], lens_c[1], -0.01]) cylinder(r = ring_r + fit, h = plate_t + 0.02);
         switch_cuts();
         tp_port_cut();
         top_cuts();
+        face_details();
     }
+}
+
+/* ---------------- Styling ---------------- */
+// The knurled panel's outline: the lower front, round the lens.
+module panel2d() difference() {
+    translate([panel_margin, panel_margin]) offset(r = panel_margin) offset(delta = -panel_margin)
+        square([case_outer[0] - 2 * panel_margin, panel_y1 - panel_margin]);
+    translate([lens_c[0], lens_c[1]]) circle(r = lens_clear, $fn = 128);
+}
+
+// Crossed 45-degree V grooves (diamond knurl), centred on z = 0, clipped to the panel.
+module knurl() intersection() {
+    translate([0, 0, -1]) linear_extrude(2) panel2d();
+    union() for (a = [45, -45]) rotate([0, 0, a])
+        for (k = [-ceil(norm(case_outer) / knurl_pitch) : ceil(norm(case_outer) / knurl_pitch)])
+            translate([k * knurl_pitch, 0, 0]) rotate([0, 45, 0])
+                cube([knurl_depth * sqrt(2), 2 * norm(case_outer), knurl_depth * sqrt(2)], center = true);
+}
+
+// Everything sunk into the front face: the panel and its knurl, the
+// viewfinder window and the name (mirrored: it is read from the front).
+module face_details() {
+    translate([0, 0, -0.01]) linear_extrude(panel_depth + 0.01) panel2d();
+    translate([0, 0, panel_depth]) knurl();
+    translate([lens_c[0] + finder_pos[0], finder_pos[1], 0]) {
+        translate([0, 0, -0.01]) linear_extrude(finder_size[2] + 0.01) offset(r = 2) square([finder_size[0] - 4, finder_size[1] - 4], center = true);
+        translate([0, 0, -0.01]) linear_extrude(finder_win[2] + 0.01) offset(r = 1) square([finder_win[0] - 2, finder_win[1] - 2], center = true);
+    }
+    translate([case_outer[0] - 12, panel_y1 + 6.5, -0.01]) mirror([1, 0, 0])
+        linear_extrude(name_depth + 0.01) text(name_text, size = name_size, font = "Liberation Sans:style=Bold", spacing = 1.15);
+}
+
+// Strap lug on each side wall: a fin with a hole for a split ring, its
+// underside at 45 degrees towards the front.
+module lugs() {
+    zc = depth / 2;
+    r  = lug_hole / 2 + 1.2;          // material round the hole
+    hx = lug[0] - r;                  // hole centre, out from the wall
+    for (s = [0, 1]) translate([s * case_outer[0], lug_y, 0]) mirror([s, 0, 0]) mirror([1, 0, 0])
+        difference() {
+            rotate([90, 0, 0]) linear_extrude(lug[1], center = true) hull() {
+                translate([-0.5, zc - lug[2] / 2 - hx]) square([0.5, lug[2] + hx]);
+                translate([hx, zc]) circle(r = r, $fn = 48);
+            }
+            translate([hx, 0, zc]) rotate([90, 0, 0]) cylinder(d = lug_hole, h = lug[1] + 1, center = true, $fn = 32);
+        }
+}
+
+// Collar round the shutter button, on the top.
+module shutter_collar() {
+    translate([sh_x, case_outer[1] - 0.01, sh_z]) rotate([-90, 0, 0]) difference() {
+        cylinder(d = sh_collar[0], h = sh_collar[1] + 0.01, $fn = 64);
+        translate([0, 0, -1]) cylinder(d = cap_d + 1.4, h = sh_collar[1] + 2, $fn = 64);
+    }
+}
+
+// Lens trim ring, as printed (top down) and as glued on: a knurled band and a
+// taller inner lip, round the lens mount's ring.
+module trim() difference() {
+    union() {
+        cylinder(d = trim_d, h = trim_h[0], $fn = 128);
+        cylinder(d = trim_lip_d, h = trim_h[1], $fn = 128);
+    }
+    for (i = [0 : trim_notches - 1]) rotate(i * 360 / trim_notches)
+        translate([trim_d / 2, 0, -1]) cylinder(d = 1.1, h = trim_h[0] + 2, $fn = 8);
+    translate([0, 0, -1]) cylinder(d = 2 * (ring_r + fit), h = trim_h[1] + 2, $fn = 128);
+}
+
+module trim_placed() {
+    translate([lens_c[0], lens_c[1], 0]) mirror([0, 0, 1]) trim();
 }
 
 // Shutter cap, as printed: flange on the bed, then the round button.
@@ -776,10 +899,12 @@ if (part == "front") front();
 else if (part == "mount") mount();
 else if (part == "cap") shutter_cap();
 else if (part == "knob") translate([0, 0, knob_h]) mirror([0, 0, 1]) knob();   // top down, as printed
+else if (part == "trim") translate([0, 0, trim_h[1]]) mirror([0, 0, 1]) trim();   // top down, as printed
 else if (part == "assembly") {
     front();
     color("crimson") shutter_cap_placed();
     color("silver") knob_placed();
+    color("dimgray") trim_placed();
     // Mount in the hole, its ring standing ring_proud out of the front.
     color("dimgray") translate([lens_c[0], lens_c[1], -ring_proud]) mount();
 }
