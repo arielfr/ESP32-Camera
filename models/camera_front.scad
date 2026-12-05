@@ -154,9 +154,9 @@ case_boss_z0  = 13.5;  // where the hanging boss's 45-degree underside meets the
 /* ---------------- Holders ---------------- */
 rib_t        = 1.2;   // holder rib thickness
 // Battery 103450 lying on the plate right of the lens mount, centred along
-// the case's height. 54 x 34 x 10.9 until its width is measured (the user got
-// 29, the nominal cell is 34).
-bat_size     = [34.0, 54.0, 10.9];
+// the case's height. Measured by the user: 54 x 29 x 10 (the nominal cell is
+// 50 x 34 x 10, so the width is worth a second look if it does not fit).
+bat_size     = [29.0, 54.0, 10.0];
 bat_fit      = 0.3;
 bat_x0       = 86.5;  // battery's left edge: just clear of the lens mount's collar
 bat_rib_h    = 3.0;
@@ -164,13 +164,16 @@ bat_rib_len  = 10.0;  // L ribs at the battery's corners
 // TP4056 USB-C charger: USB-C end against the switch's wall (model X = 0),
 // on two rails that clear the bottom of the board (the connector's shell tabs).
 tp_size      = [30.0, 17.0];  // with the USB-C sticking out (measured by the user) x width
-tp_pcb_t     = 1.6;           // board thickness (estimated: measure)
+tp_pcb_t     = 1.6;           // board thickness (estimated)
+tp_h         = 3.0;           // total height, measured by the user (data sheets: 4.3)
 tp_rail_h    = 1.0;
 tp_fit       = 0.3;
-// The USB-C's centre above the board's top face: half of a top-mount
-// receptacle (3.2 tall). Estimated: measure.
-tp_port_z    = 1.6;
-tp_port      = [10.0, 4.6];   // wall opening: the plug's metal shell (8.4 x 2.6) plus play
+// The USB-C's height is not known: the user's 3.0 total suggests a
+// mid-mount receptacle (centre ~1.5 above the board's underside); a top-mount
+// one would put it 1.6 above the board's top face. The wall opening spans
+// both, so either fits.
+tp_port_w    = 10.0;          // opening width: the plug's metal shell (8.4) plus play
+tp_port_play = 0.6;           // above and below the plug's shell (2.6 tall)
 tp_barb_len  = 6.0;           // barbs at the middle of the long sides
 tp_stop_t    = 1.6;           // stop wall behind the board
 // DS3231 module (ZS-042) standing up (long side vertical) against the top
@@ -427,7 +430,9 @@ assert(ds_x1 + ds_fit + rib_t < pcb_posts_xy[1][0] - post_d / 2 - 0.3, "DS3231 r
 assert(tp_stop_x + tp_stop_t < corner_o - corner_t - 0.5, "charger pocket hits the XIAO's L corners");
 assert(sw_y - sw_ear_len / 2 > tp_y1 + tp_fit + rib_t || sw_z - 2.2 > tp_board_z + tp_pcb_t + clip_zfit + clip_ramp,
        "charger pocket hits the switch's ears");
-assert(tp_board_z + tp_pcb_t + tp_port_z - tp_port[1] / 2 > plate_t + 0.5, "USB-C opening runs into the front plate");
+// Opening from a mid-mount plug's bottom to a top-mount plug's top.
+tp_port_z = [tp_board_z + 1.5 - 1.3 - tp_port_play, tp_board_z + tp_pcb_t + 1.6 + 1.3 + tp_port_play];
+assert(tp_port_z[0] > plate_t + 0.5, "USB-C opening runs into the front plate");
 assert(ds_x1 + ds_fit + rib_t < key_span[0] - 0.5, "DS3231 right rib hits the key posts");
 
 // Encoder: the module hangs from the inner face of the top wall.
@@ -545,11 +550,12 @@ module tp_pocket() {
 }
 
 module tp_port_cut() {
-    zc = tp_board_z + tp_pcb_t + tp_port_z;
+    h  = tp_port_z[1] - tp_port_z[0];
+    zc = (tp_port_z[0] + tp_port_z[1]) / 2;
     yc = tp_y0 + tp_size[1] / 2;
     hull() for (s = [-1, 1])
-        translate([-0.01, yc + s * (tp_port[0] - tp_port[1]) / 2, zc]) rotate([0, 90, 0])
-            cylinder(d = tp_port[1], h = case_wall + 0.02, $fn = 32);
+        translate([-0.01, yc + s * (tp_port_w - h) / 2, zc]) rotate([0, 90, 0])
+            cylinder(d = h, h = case_wall + 0.02, $fn = 32);
 }
 
 // Snap barb along +Y on a wall whose inner face is at x = 0 (board at x > 0):
