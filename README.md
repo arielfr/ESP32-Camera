@@ -154,20 +154,21 @@ Models, their parameters and the component dimensions used to design them are do
 
 | File | Description |
 |---|---|
-| [`tft35_bezel.scad`](models/tft35_bezel.scad) | Parametric source (OpenSCAD): module dimensions from the MSP3520 outline drawing, insert size, clearances |
+| [`tft35_bezel.scad`](models/tft35_bezel.scad) | Parametric source (OpenSCAD): module dimensions from the MSP3520 outline drawing, case screw holes, clearances |
 | [`tft35_bezel.stl`](models/tft35_bezel.stl) | Exported with the default parameters |
 
-The bezel frames the glass and the module PCB sits behind it, inside the perimeter wall. **Assembly:** 4× M3 brass heat-set inserts (default: 4 mm long, 4.0 mm hole) melted into the bosses from the back, and 4× M3×6 screws through the PCB mounting holes. Prints face down without supports. Measure your module and adjust the parameters before printing.
+The bezel frames the glass and the module PCB sits behind it, inside the perimeter wall. Its bosses have countersunk through holes for the case screws (see below), and its wall goes on past the PCB as a lip that fits a rebate on the camera front. Prints face down without supports. Measure your module and adjust the parameters before printing.
 
 ### Camera front for the XIAO ESP32-S3 Sense (not test-printed yet)
 
 | File | Description |
 |---|---|
-| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and a slot and two M2 holes for the power switch on the charger's side wall, and three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker. `-D 'part="layout"'` previews everything in place |
+| [`camera_front.scad`](models/camera_front.scad) | Parametric source (OpenSCAD): same outline as the bezel, a round hole for the lens mount, corners for the XIAO and a slot and two M2 holes for the power switch on the charger's side wall, three posts for a 70 × 50 perfboard behind the XIAO (where everything is wired; M2 screws) that clears the battery, the RTC, the charger and the display header without making the case thicker, holders for the battery and the DS3231 (ribs; fix them with foam tape), a snap-in pocket for the TP4056 with an opening for its USB-C, four corner bosses for the case screws, and a hump on the top wall (right end seen from the back) that holds the 6 × 6 shutter switch and its printed cap. `-D 'part="layout"'` previews everything in place |
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
 | [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
+| [`shutter_cap.stl`](models/shutter_cap.stl) | Shutter cap: sits in the shutter hump over the 6 × 6 tactile switch |
 
-The bezel goes at the back and the front at the front; they meet rim to rim (no fasteners between them yet). Both include [`case_common.scad`](models/case_common.scad), the shared outline.
+The bezel goes at the back and the front at the front. **Assembly:** 4× M3 heat-set inserts (4 mm long, 4.0 mm hole) melted into the front's corner bosses, and 4× M3×12 countersunk screws (ISO 10642 / DIN 7991) from the display side, through the bezel and the display's mounting holes: they hold bezel, display and front together. The bezel's lip fits a rebate on the front's rim so the parts self-align. Both include [`case_common.scad`](models/case_common.scad), the shared outline.
 
 ### Community parts
 

@@ -9,13 +9,14 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 | Archivo | Qué es | Estado |
 |---|---|---|
 | [`tft35_bezel.scad`](tft35_bezel.scad) | Marco frontal de la pantalla de 3,5", paramétrico (OpenSCAD). Es la fuente: se edita este. | Sin imprimir |
-| [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 7,9. | Sin imprimir |
+| [`tft35_bezel.stl`](tft35_bezel.stl) | El mismo marco exportado con los parámetros por defecto. 102,6 × 60,9 × 9,4 (con la pestaña de encastre). | Sin imprimir |
 | [`camera_front.scad`](camera_front.scad) | Frente de la cámara y soporte del lente (dos piezas). Paramétrico; medidas de la XIAO del modelo 3D de Seeed. | En prueba de impresión (versión anterior); sin verificar con calibre |
-| [`camera_front.stl`](camera_front.stl) | El frente exportado con los parámetros por defecto. 102,6 × 60,9 × 25. Incluye los 3 postes de la placa de soldar y la ranura del interruptor. | Sin imprimir |
+| [`camera_front.stl`](camera_front.stl) | El frente exportado con los parámetros por defecto. 102,6 × 66,3 (con el lomo del disparador) × 25. Incluye los 3 postes de la placa de soldar, la ranura del interruptor, los 4 tacos de los tornillos de la caja, los soportes de la batería, el TP4056 y el DS3231 y el lomo del disparador. | Sin imprimir |
+| [`shutter_cap.stl`](shutter_cap.stl) | Capuchón del disparador: entra en el lomo y apoya sobre el pulsador (sale de `camera_front.scad` con `part="cap"`). 6 × 6 × 3,9. Se imprime con la placa cuadrada sobre la cama; puede ir en otro color. | Sin imprimir |
 | [`camera_mount.stl`](camera_mount.stl) | Soporte del lente: redondel bajo + bolsillo de la cámara, entra por atrás en el hueco del frente (sale de `camera_front.scad` con `part="mount"`). Ø30,6 × 7,5. | 1ª impresión: bolsillo muy ancho y muy alto (pegaba en el zócalo de la SD), juego del lente de más y placa muy justa a los costados. Ajustado, falta reimprimir |
-| [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), incluido por las dos piezas para que siempre coincidan. No genera STL. | — |
+| [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (102,6 × 60,9, pared 2,0), posición de los tornillos de la caja y pestaña de encastre. Lo incluyen las dos piezas para que siempre coincidan. No genera STL. | — |
 
-El marco va atrás y el frente adelante; se unen borde contra borde (todavía no tienen tornillos ni guías entre sí).
+El marco va atrás y el frente adelante. **Unión:** 4 tornillos M3 avellanados (ISO 10642 / DIN 7991) **× 12** entran por la cara del marco, pasan por sus postes y por los agujeros del PCB de la pantalla y se enroscan en insertos M3 de calor puestos en 4 tacos del frente. Los mismos 4 tornillos sujetan el marco, la pantalla y el frente (la pantalla queda apretada entre los postes del marco y los tacos). Además, la pared del marco sigue 1,5 más allá de la cara trasera del PCB como una pestaña exterior (1,0 de espesor) que entra en un rebaje del borde del frente: las piezas se centran solas y la unión no se abre de costado. El rebaje es 0,2 más hondo que la pestaña, así que las piezas apoyan en el plano de la unión (la cara trasera del PCB), no en la pestaña; por fuera queda una línea de 0,2.
 
 Regenerar los STL después de cambiar un `.scad` (OpenSCAD en macOS: `brew install --cask openscad@snapshot`; la cask estable está deshabilitada en Homebrew). Si cambiás `case_common.scad`, regenerá los dos:
 
@@ -31,14 +32,19 @@ openscad -o models/camera_front.stl models/camera_front.scad
 openscad -D 'part="mount"' -o models/camera_mount.stl models/camera_front.scad
 ```
 
-Con `-D 'part="assembly"'` se ve el frente con el soporte puesto (solo para mirar, no para imprimir).
+```bash
+openscad -D 'part="cap"' -o models/shutter_cap.stl models/camera_front.scad
+```
+
+Con `-D 'part="assembly"'` se ve el frente con el soporte y el capuchón puestos (solo para mirar, no para imprimir).
 
 ### Marco frontal de la pantalla (`tft35_bezel`)
 
 - Enmarca el vidrio por delante; el PCB del módulo queda detrás, dentro de una pared perimetral que termina al ras de su cara trasera.
 - Ventana = área activa + 0,5 por lado, con chaflán de 45° de 1,5 en la cara frontal para que el dedo llegue a los píxeles del borde. No está centrada en el marco porque el área activa no está centrada en el PCB (el margen ancho queda del lado de los pines).
-- 4 postes, uno por agujero del PCB, que apoyan sobre la cara frontal del PCB. Alto = vidrio (4,2) + 0,1, para que el tornillo nunca apriete el vidrio. Están recortados donde tocarían el vidrio.
-- Insertos M3 de calor en los postes, desde atrás; tornillos M3×6 desde atrás, pasando por el PCB.
+- 4 postes, uno por agujero del PCB, que apoyan sobre la cara frontal del PCB. Alto = vidrio (4,2) + 0,1, para que el PCB nunca apriete el vidrio. Están recortados donde tocarían el vidrio.
+- Los postes tienen un agujero pasante de Ø3,4 con avellanado a 90° (Ø6,4) en la cara del marco, para los tornillos de la caja (ver arriba). La cabeza queda 0,2 hundida y a 0,2 del vidrio. Con la caja abierta, la pantalla no queda sujeta al marco.
+- Pestaña de encastre: la pared exterior sigue 1,5 detrás del PCB, con 1,0 de espesor.
 - Se imprime boca abajo (el frente sobre la cama), sin soportes.
 
 Parámetros por defecto:
@@ -50,14 +56,14 @@ Parámetros por defecto:
 | `fit` (juego alrededor del PCB y del vidrio) | 0,3 | |
 | `boss_gap` (alto del poste por encima del vidrio) | 0,1 | |
 | `boss_d` (diámetro del poste) | 7,5 | |
-| `insert_hole_d` (agujero del inserto) | 4,0 | Insertos M3 de 4,6–5,0 de diámetro exterior: agujero de 4,0–4,2 (~0,5 menos que el inserto) |
-| `insert_len` (largo del inserto) | 4,0 | Agujero ciego de `insert_len` + 0,5. Para los M3×5,75 de la carcasa original: `insert_len = 5.75` y `plate_t = 2.6` (si no, el `assert` corta el render) |
+| `case_screw_d` / `case_csk_d` (en `case_common.scad`) | 3,4 / 6,4 | Agujero pasante y avellanado para M3 avellanado (cabeza de 6,0) |
+| `case_lip_t` / `case_lip_h` / `case_lip_fit` (en `case_common.scad`) | 1,0 / 1,5 / 0,15 | Pestaña de encastre: espesor, alto y juego con el rebaje del frente |
 | `window_margin` | 0,5 | |
 | `window_chamfer` | 1,5 | |
 
-### Frente de la cámara (`camera_front`): frente + soporte del lente
+### Frente de la cámara (`camera_front`): frente + soporte del lente + capuchón del disparador
 
-Dos piezas, una delante de la otra:
+Tres piezas:
 
 - **Frente** (`part="front"`): caja abierta con el mismo contorno y pared que el marco (placa de 2,0, profundidad total 25), con un hueco redondo de Ø26,6 para el lente y dos esquinas en L con gancho que sujetan el extremo de abajo de la XIAO (el del conector de la cámara).
 - **Soporte del lente** (`part="mount"`): entra por atrás en el hueco.
@@ -77,11 +83,26 @@ Dos piezas, una delante de la otra:
   - **Header de la pantalla:** sus 14 pines entran 8,38 en esta pieza (hasta z = 16,6, justo donde va la placa). Está centrado en un extremo corto; la placa de 70 termina a 16,3 de cada pared corta, así que no lo toca, quede la pantalla para el lado que quede. Esos 14 pines se cablean a la placa.
   - Vista previa con todo en su lugar (batería, módulos, XIAO, placa y la zona del header): `openscad -D 'part="layout"' models/camera_front.scad`.
 - **Interruptor de encendido** (deslizante de panel, tipo SS-12F15): en la pared corta del lado del cargador (X = 0 del modelo), entre el TP4056 y el DS3231, así el puerto de carga y el interruptor quedan del mismo costado. Va por dentro, con la chapa de las orejas apoyada en la pared, atornillado con dos M2 (agujeros de Ø2,4 en la pared, tuerca adentro), y la palanquita sale por una ranura de 7,6 × 4,6 (la ventanita de la chapa del interruptor, 7 × 4, más 0,3 de juego por lado). Centro a 29,5 del borde de abajo y a 9 de profundidad: por debajo del nivel de la placa de soldar y lejos del header de la pantalla, así que no suma espesor. Corta la batería (ver el README principal).
+- **Tacos de los tornillos de la caja:** 4, en las esquinas, en la misma posición que los agujeros del PCB de la pantalla (que son simétricos, así que el espejado en X no los mueve). Cada uno es un cilindro de Ø8 con un inserto M3 de calor (agujero de Ø4,0 y 5 de hondo, desde el borde), con la cara de arriba en el plano de la unión (z = 25), donde apoya la cara trasera del PCB de la pantalla. Cuelgan de las dos paredes de la esquina: la cara de abajo sube a 45° desde las paredes (empieza en z = 13,5, encima de la batería), así que se imprimen sin soportes. El tornillo M3×12 entra 4,3 en el frente. Verificar que la cara trasera del PCB de la pantalla no tenga componentes en las esquinas (dentro de ~7 del borde corto y ~7,5 del largo): ahí apoyan los tacos.
+- **Rebaje del borde:** la parte exterior de la pared (1,15) baja 1,7 desde el borde para la pestaña del marco; la parte interior (0,85) llega hasta z = 25 y apoya sobre la pared del marco.
+- **Soportes de los componentes** (todos salen de la placa del frente, no suman espesor; `rib_t` = 1,2). Valores estimados hasta medir (ver "Componentes"):
+  - **Batería:** contra la pared del lado opuesto al interruptor, centrada a lo largo. Dos esquinas en L de 3 de alto en sus esquinas de adentro (el lado de la cámara); en los extremos, la pared y unos tacos de 1,17 la ubican. Se fija con cinta doble faz de espuma: nunca apretar una LiPo. Encima quedan ~3 hasta la placa de soldar (un taco de espuma ahí la traba en profundidad). Con el ancho de diseño (34) roza el reborde del soporte del lente (0,3, a 2 del plano); el render avisa con un `WARNING`. Con los 29 que midió el usuario no pasa: falta medirla.
+  - **TP4056:** bolsillo que aguanta el empuje y el tirón del cable: el USB-C apoya (a 0,2) contra la pared del interruptor, con una abertura de 10 × 4,6 de puntas redondas para la ficha; detrás, una pared de tope; la placa va sobre dos rieles de 1,0 (por las patitas de la carcasa del USB-C que salen por abajo) y la sujetan dos ganchos a mitad de sus lados largos: uno en la pared de la caja y otro en una costilla que flexiona. Se mete inclinado, primero bajo el gancho de la pared. La altura de la abertura sale de `tp_pcb_t` y `tp_port_z`: medirlos.
+  - **DS3231:** en la esquina de arriba, contra la pared de arriba y a 4,5 de la pared del interruptor (las tuercas de sus tornillos llegan a 4,1). Costillas de 6 de alto a la izquierda (solo por encima de la tuerca de arriba), abajo (desde pasado el cuerpo del interruptor hasta antes del soporte del lente) y a la derecha (solo por encima del soporte del lente). Apoya sobre su portapilas y se fija con cinta de espuma.
+  - Los `assert` verifican que ninguna costilla toque el soporte del lente, el interruptor, las esquinas de la XIAO ni los postes de la traba.
+- **Disparador (lomo):** un pulsador de 6 × 6 en un lomo sobre la pared de arriba, a 12,6 del borde derecho visto desde atrás (del lado de la pantalla), donde cae el índice derecho. Por dentro no hay lugar: la batería llega hasta la pared de arriba y nada podría sostenerlo, así que va afuera.
+  - El lomo mide 13 de ancho, sobresale 5,4 del borde de arriba y va de z = 12 a z = 22,75 (no llega al rebaje del borde). Del lado del lente tiene la cara a 45°, así que el frente se sigue imprimiendo boca abajo y sin soportes.
+  - **Bolsillo:** de 6,3 × 6,3, atraviesa la pared desde la cara de adentro hasta el techo del lomo. El pulsador entra desde adentro con el botoncito para arriba, y su base queda al ras de la cara de adentro de la pared. Lo sujetan 4 nervios de apriete (0,25) en las paredes de los costados. Si queda flojo, una gota de pegamento en la base.
+  - **Patitas:** se doblan 90° hacia la base (hacia adentro de la caja) y salen por una muesca del lado del lente. Adentro quedan a z ≈ 13,6, encima de la batería, y lejos de la placa de soldar y del taco del tornillo.
+  - **Capuchón** (`part="cap"`): una placa cuadrada de 6 × 0,8 que corre en el bolsillo y apoya sobre el botoncito, más un vástago de Ø4,5 que sale 1,5 por el agujero del techo (Ø5,0). La placa no pasa por el agujero, así que el capuchón no se sale. Se pone antes que el pulsador, desde adentro. Entre la placa y el techo hay 0,4 (el recorrido del pulsador es ~0,25).
+  - Medidas del pulsador estimadas: medirlo (ver "Componentes").
 - `lens_pos` se mide **visto desde el frente de la cámara** (el modelo se espeja en X). Por defecto, el lente queda en el centro del frente.
 - **Pendiente:**
-  - Acceso al USB-C.
-  - Unión con el marco (tornillos o guías).
+  - Acceso al USB-C de la XIAO (para flashear).
   - Salida de los cables a la pantalla.
+  - Lugar para el encoder.
+  - Medir el pulsador del disparador y probar el apriete de sus nervios.
+  - Medir y ajustar los soportes: ancho de la batería, alto del DS3231 con su portapilas, espesor del TP4056 y altura de su USB-C.
 
 Parámetros por defecto:
 
@@ -123,6 +144,19 @@ Parámetros por defecto:
 | `sw_window` / `sw_slot_fit` | 7,0 × 4,0 / 0,3 | Ventanita de la chapa del interruptor por donde se mueve la palanquita (medida por el usuario: largo en el sentido del recorrido × alto); la ranura de la caja es eso más el juego |
 | `sw_y` / `sw_z` | 29,5 / 9,0 | Centro del interruptor: a lo largo de la pared, desde el borde de abajo; profundidad desde el frente |
 | `hdr_keepout` / `tft_back_parts` | 5,0 / 3,0 | Margen mínimo con la tira de pines de la pantalla; altura de los componentes de atrás de la pantalla |
+| `insert_hole_d` / `insert_len` | 4,0 / 4,0 | Inserto M3 de calor de los tacos de la caja (4,6–5,0 de diámetro exterior: agujero ~0,5 menor). Agujero de `insert_len` + 1 |
+| `case_boss_d` / `case_boss_z0` | 8,0 / 13,5 | Tacos de la caja: diámetro; altura donde su cara de abajo a 45° llega a las paredes (encima de la batería) |
+| `rib_t` | 1,2 | Espesor de las costillas de los soportes |
+| `bat_size` / `bat_fit` / `bat_rib_h` / `bat_rib_len` | 34 × 54 × 10,9 / 0,3 / 3,0 / 10,0 | Batería y sus esquinas en L |
+| `tp_size` / `tp_pcb_t` / `tp_rail_h` / `tp_fit` | 30 × 17 / 1,6 / 1,0 / 0,3 | TP4056: largo con el USB-C (medido por el usuario) × ancho; espesor de la placa (estimado); rieles |
+| `tp_port_z` / `tp_port` | 1,6 / 10,0 × 4,6 | Centro del USB-C sobre la cara de arriba de la placa (estimado: la mitad de un USB-C de 3,2); abertura en la pared (la carcasa metálica de la ficha, 8,4 × 2,6, más juego) |
+| `tp_barb_len` / `tp_stop_t` | 6,0 / 1,6 | Ganchos del TP4056; pared de tope |
+| `sh_body` / `sh_body_h` / `sh_total_h` | 6,0 / 3,5 / 5,0 | Pulsador del disparador: lado del cuerpo, alto sin y con el botoncito (estimados) |
+| `sh_from_right` / `sh_z` | 12,6 / 18,0 | Centro del pulsador: desde el borde derecho visto desde atrás; profundidad desde el frente (encima de la batería) |
+| `sh_fit` / `sh_rib` | 0,15 / 0,25 | Juego del cuerpo en el bolsillo; nervios de apriete |
+| `sh_leg_notch` / `sh_wall` / `sh_roof` | 5,5 × 1,2 / 3,35 / 1,2 | Muesca de las patitas; paredes del lomo a los costados del bolsillo; techo |
+| `cap_flange` / `cap_stem_d` / `cap_proud` / `cap_gap` | 6,0 × 0,8 / 4,5 / 1,5 / 0,4 | Capuchón: placa, vástago, cuánto sobresale del lomo, juego hasta el techo |
+| `ds_size` / `ds_fit` / `ds_x0` / `ds_rib_top` | 38 × 22 × 8 / 0,3 / 4,5 / 6,0 | DS3231 (alto estimado con el portapilas); borde izquierdo; alto de sus costillas sobre la placa |
 
 ## Componentes
 
@@ -195,7 +229,7 @@ Perilla imprimible para eje partido: [MakerWorld #2430821](https://makerworld.co
 
 ### Botón de disparo
 
-Pulsador táctil de 6 × 6, altura 4,3–13 según el modelo. Botón imprimible (tapa de 18 para pulsador de 6): [MakerWorld #628744](https://makerworld.com/tr/models/628744-18mm-button-assembly-for-6mm-push-buttons).
+Pulsador táctil de 6 × 6 con dos patitas que salen por un costado (fotos del usuario), altura 4,3–13 según el modelo. El diseño usa cuerpo de 6,0 × 3,5 y 5,0 con el botoncito (estimados: **medirlo**: lado y alto del cuerpo, alto total, diámetro del botoncito). Su capuchón es `shutter_cap.stl`; otra opción imprimible (tapa de 18 para pulsador de 6): [MakerWorld #628744](https://makerworld.com/tr/models/628744-18mm-button-assembly-for-6mm-push-buttons).
 
 ### Otros
 
@@ -204,7 +238,7 @@ Pulsador táctil de 6 × 6, altura 4,3–13 según el modelo. Botón imprimible 
 | microSD | 15 × 11 × 1 (en la ranura de la XIAO Sense) |
 | RTC DS3231 (módulo HW-084 / ZS-042) | 38 × 22 medido por el usuario (coincide con los vendedores: 37–38 × 22). Espesor: el usuario midió 5 sin contar el portapilas CR2032 de atrás; con él se estima ~8 (**medirlo**). Los pines en ángulo se desueldan y se cablea directo |
 | Batería LiPo 103450 (2500 mAh) | Medida por el usuario: 54 × 29 × 10. La celda 103450 es nominalmente 50 × **34** × 10 (máx. 10,8–10,9); los 54 incluyen la plaquita de protección. El ancho de 29 no coincide con el nominal: **volver a medirlo**. El diseño usa 54 × 34 × 10,9 |
-| Cargador TP4056 USB-C con protección | Medido por el usuario: 30 (con el USB-C que sobresale) × 17 × 3. Las fichas dan 28–29 × 17 × 4,3 con el conector; el diseño usa 4,5 de alto |
+| Cargador TP4056 USB-C con protección | Medido por el usuario: 30 (con el USB-C que sobresale) × 17 × 3. Las fichas dan 28–29 × 17 × 4,3 con el conector. El diseño usa 30 de largo, placa de 1,6 y USB-C de 3,2 de alto montado arriba (estimados: medir el espesor de la placa y la altura del centro del USB-C) |
 | Placa perforada | 70 × 50 × 1,6, con 4 agujeros en las esquinas (no se usan) |
 | Interruptor deslizante de panel (tipo SS-12F15, 1P2T) | Cuerpo 11 × 5 sin los terminales (medido por el usuario). Orejas con agujeros a ~15 entre centros; ventanita de la chapa 7 × 4 (medidos por el usuario). No se encontró plano oficial |
 | Insertos M3 de calor | Típicos: diámetro exterior 4,6–5,0, largo 4 / 5,7; agujero 4,0–4,2 |
