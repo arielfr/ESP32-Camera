@@ -162,6 +162,7 @@ Two halves that share an outline ([`case_common.scad`](models/case_common.scad))
 | [`camera_front.stl`](models/camera_front.stl) | Exported with the default parameters; the XIAO and camera dimensions come from Seeed's official 3D model (not yet checked with calipers) |
 | [`camera_mount.stl`](models/camera_mount.stl) | Lens mount: a low lens ring (concentric grooves, lens slightly sunk) with the camera module pocket behind it; it goes into the front's round hole from behind and can be printed in another colour |
 | [`shutter_cap.stl`](models/shutter_cap.stl) | Shutter button: goes through the top over the 6 × 6 tactile switch |
+| [`shutter_disc.stl`](models/shutter_disc.stl) | Disc under the shutter button: slides in from the back over the switch and the button's two pins are glued into it (CA), so the button cannot come out |
 | [`lens_trim.stl`](models/lens_trim.stl) | Knurled trim ring glued round the lens |
 | [`encoder_knob.stl`](models/encoder_knob.stl) | Low knurled knob (11 mm above the top) for the encoder's D shaft cut to 6.5 mm, with a skirt that hides the nut |
 

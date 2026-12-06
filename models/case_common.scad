@@ -55,11 +55,11 @@ tft_hole_pitch = [92.00, 49.50]; // hole centre to centre
 // Case screws: M3 countersunk (ISO 10642 / DIN 7991) x 12 from the bezel's
 // face, in its blind bands beside the display, into heat-set inserts in the
 // front. Two per side; each spot is clear through the whole depth (or above
-// the charger, for the bottom left one). The bottom ones keep their
+// the charger and the power switch, for the two on the left). The bottom ones keep their
 // countersinks clear of the rounded corners and the face fillet.
 case_screws = [
     [6.5, 6.5],                                           // bottom left (over the charger)
-    [14.0, 40.5],                                         // left, under the encoder
+    [6.5, 40.5],                                          // left wall, under the encoder (clear of it as it goes in)
     [case_outer[0] - 6.5, 6.5],                           // bottom right
     [case_outer[0] - 14.0, 40.5],                         // right, under the shutter
 ];
