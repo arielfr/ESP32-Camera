@@ -399,22 +399,28 @@ assert(sw_z - sw_body[1] / 2 > plate_t + 0.5, "power switch body runs into the f
 assert(sw_z + sw_body[1] / 2 < depth - 8.38 - 1, "power switch would reach the display pin header");
 assert(case_wall + sw_depth < pcb_x0 - 1 || sw_z + sw_body[1] / 2 < pcb_z - 1, "power switch hits the solder board");
 
-// Case screws: the first (bottom left, over the charger) hangs from the
-// corner walls and the second (left, over the power switch) from the left
-// wall, so the encoder module can go in past it (a post from the plate there
-// was in its way); the others are posts from the plate.
-cs_hang = case_screws[0];
-cs_wall = case_screws[1];
-let(d = cs_hang - [case_wall, case_wall])
+// Case screws: none stands on the plate, so the parts under them go in
+// freely. The bottom ones hang from the corner walls (the left one over the
+// charger); the other two hang from the end walls (the left one over the
+// power switch, below the encoder: a post at x = 14 kept the encoder module
+// from going in; the right one below the shutter holder). Undersides at 45
+// degrees from the walls, from case_boss_z0 up, so they print without supports.
+cs_hang = [case_screws[0], case_screws[2]];   // corner bosses
+cs_wall = [case_screws[1], case_screws[3]];   // end wall bosses
+function wall_off(c) = min(c[0], case_outer[0] - c[0]) - case_wall;   // from its end wall
+for (c = cs_hang) let(d = [wall_off(c), c[1] - case_wall])
     assert(depth - insert_len - 1.0 > case_boss_z0 + min(d) + insert_hole_d / 2 + 0.8,
-           "case screw insert hole breaks through the hanging boss's underside");
-assert(depth - insert_len - 1.0 > case_boss_z0 + cs_wall[0] - case_wall + insert_hole_d / 2 + 0.8,
-       "case screw insert hole breaks through the wall boss's underside");
+           "case screw insert hole breaks through the corner boss's underside");
+for (c = cs_wall)
+    assert(depth - insert_len - 1.0 > case_boss_z0 + wall_off(c) + insert_hole_d / 2 + 0.8,
+           "case screw insert hole breaks through the wall boss's underside");
 // Over the switch's ear plate and the nut on its top screw (the body is lower down the wall).
-assert(cs_wall[1] - case_boss_d / 2 > sw_y + sw_body[0] / 2 + 0.5 || case_boss_z0 > sw_z + sw_body[1] / 2 + 0.5,
+assert(cs_wall[0][1] - case_boss_d / 2 > sw_y + sw_body[0] / 2 + 0.5 || case_boss_z0 > sw_z + sw_body[1] / 2 + 0.5,
        "wall case screw boss comes down onto the power switch's body");
 assert(case_boss_z0 > sw_z + 2.2 + 1.0, "wall case screw boss comes down onto the power switch's ears and nut");
-cs_posts = [for (i = [2 : len(case_screws) - 1]) case_screws[i]];
+// The right bosses stay clear of the battery and the display's pin header.
+for (c = [cs_hang[1], cs_wall[1]])
+    assert(c[0] - case_boss_d / 2 > max(bat_x1 + bat_fit + rib_t, tft_hdr_x + 1.27) + 0.5, "right case screw boss hits the battery or the display header");
 assert(case_wall - case_lip_t - case_lip_fit >= 0.8, "rim too thin inside the lip rebate");
 
 // Holders. Nothing on the plate may reach the lens mount (collar and back disk).
@@ -504,7 +510,7 @@ assert(ky_box[1][2] < depth - 1, "encoder module too close to the seam");
 assert(ky_box[0][1] > sw_nut_y1 + 1, "encoder module hits the power switch");
 assert(ky_box[0][1] > ds_y1 + ds_fit + rib_t + 1 || ky_box[1][0] + 1.5 < ds_x0 - ds_fit - tp_stop_t, "encoder module hits the DS3231's ribs");
 assert(ky_box[1][0] + 2.0 < pcb_x0, "encoder module hits the solder board");
-assert(case_screws[1][1] + case_boss_d / 2 < ky_box[0][1] - 1, "case screw post hits the encoder module");
+assert(case_screws[1][1] + case_boss_d / 2 < ky_box[0][1] - 1, "case screw boss hits the encoder module");
 bush_top  = ky_top + ec_bush_l;
 ky_pad_w  = 16.0;                                // pad side (the body is 13.6 square)
 assert(enc_x - ky_pad_w / 2 > case_wall && enc_z + ky_pad_w / 2 < depth - 1, "encoder pad too big");
@@ -536,7 +542,7 @@ assert(sh_base_y + sh_body_h < sh_tip_y - 0.3, "shutter holder walls reach the c
 assert(sh_box[0][0] > bat_x1 + bat_fit + rib_t + 0.5, "shutter holder hits the battery's ribs");
 assert(sh_x - cap_flange[0] / 2 > bat_x1 + bat_fit + 0.5, "cap flange over the battery");
 assert(sh_z + cap_flange[0] / 2 < depth - case_lip_h - 0.2 && sh_z + sh_pocket / 2 < depth - 1, "shutter too close to the seam");
-assert(case_screws[3][1] + case_boss_d / 2 < sh_box[0][1] - 0.5, "case screw post hits the shutter holder");
+assert(case_screws[3][1] + case_boss_d / 2 < sh_box[0][1] - 0.5, "case screw boss hits the shutter holder");
 assert(sh_box[1][0] < case_outer[0] - case_wall, "shutter holder past the right wall");
 // Styling
 assert(knurl_depth < plate_t - 0.8, "knurl leaves the front plate too thin");
@@ -550,13 +556,6 @@ assert(lug_y - lug[1] / 2 > sw_y + sw_ear_len / 2 + 0.5, "strap lug over the pow
 for (c = case_screws) assert(min(c[0], case_outer[0] - c[0], c[1], case_outer[1] - c[1]) - case_csk_d / 2 > case_fillet,
                              "case screw countersink on the face fillet");
 
-// Case screw posts: the whole depth clear.
-for (c = cs_posts) {
-    r = case_boss_d / 2 + 0.3;
-    for (b = concat(bat_ribs, tp_ribs, ds_ribs, [[[case_wall, sw_y - sw_body[0] / 2], [sw_body_x1, sw_y + sw_body[0] / 2], 0]]))
-        assert(rect_dist(c, b) > r, str("case screw post hits ", b));
-    assert(c[0] - r > bat_x1 + bat_fit || c[0] + r < bat_x0 - bat_fit, "case screw post hits the battery");
-}
 assert(case_boss_z0 > tp_board_z + tp_pcb_t + 3.2 + 0.5, "hanging case screw boss comes down onto the charger");
 
 /* ---------------- Front ---------------- */
@@ -607,12 +606,13 @@ module case_wall_boss(h) {
 }
 
 module case_bosses() {
-    translate([case_wall, case_wall, 0]) case_boss(cs_hang - [case_wall, case_wall]);
-    translate([case_wall, 0, 0]) case_wall_boss(cs_wall - [case_wall, 0]);
-    for (c = cs_posts) translate([c[0], c[1], plate_t - 0.01]) difference() {
-        cylinder(d = case_boss_d, h = depth - plate_t + 0.01);
-        translate([0, 0, depth - plate_t - insert_len - 1.0]) cylinder(d = insert_hole_d, h = insert_len + 1.1, $fn = 32);
-    }
+    // Left end: as modelled; right end: mirrored in X.
+    translate([case_wall, case_wall, 0]) case_boss(cs_hang[0] - [case_wall, case_wall]);
+    translate([case_wall, 0, 0]) case_wall_boss(cs_wall[0] - [case_wall, 0]);
+    translate([case_outer[0] - case_wall, case_wall, 0]) mirror([1, 0, 0])
+        case_boss([wall_off(cs_hang[1]), cs_hang[1][1] - case_wall]);
+    translate([case_outer[0] - case_wall, 0, 0]) mirror([1, 0, 0])
+        case_wall_boss([wall_off(cs_wall[1]), cs_wall[1][1]]);
 }
 
 // Ribs standing on the plate: [[x0, y0], [x1, y1], top z].
