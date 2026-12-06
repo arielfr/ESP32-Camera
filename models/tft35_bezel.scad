@@ -96,7 +96,7 @@ echo(str("Case screws: M3 countersunk x 12 reach ", 12 - (wall_h - 0.2), " mm in
 
 win_x = [tft_x0 + aa_x0 - window_margin - window_chamfer, tft_x0 + aa_x0 + aa_size[0] + window_margin + window_chamfer];
 // The knurl can run over the display bosses: the insert holes stop 1.8 under the face.
-assert(plate_t + boss_h - insert_len - 0.5 > panel_depth + knurl_depth + 0.6, "knurl runs into the display inserts");
+assert(plate_t + boss_h - insert_len - 0.5 > knurl_depth + 0.6, "knurl runs into the display inserts");
 
 /* ---------------- Model ---------------- */
 module band_panels2d() difference() {

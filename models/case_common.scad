@@ -74,10 +74,12 @@ case_lip_t   = 1.0;   // lip thickness (outer part of the wall)
 case_lip_h   = 1.5;   // lip height past the seam
 case_lip_fit = 0.15;  // radial play between the lip and the rebate
 
-// Styling shared by both halves: a knurled panel sunk into the face below a
-// smooth top band (the band's line runs round the camera at the same height).
+// Styling shared by both halves: a knurled panel on the face below a smooth
+// top band (the band's line runs round the camera at the same height). The
+// knurl is cut straight into the face, not into a sunk panel: both parts print
+// face down, so the diamonds' tops sit on the bed from the first layer (a sunk
+// panel left them hanging two layers up, needing supports).
 case_band_y1  = 41.0;  // top of the knurled panels
-panel_depth   = 0.4;   // panel sunk into the face
 knurl_pitch   = 2.2;   // diamond knurl: crossed 45-degree V grooves
 knurl_depth   = 0.4;
 
@@ -91,8 +93,5 @@ module case_knurl() intersection() {
                 cube([knurl_depth * sqrt(2), 2 * norm(case_outer), knurl_depth * sqrt(2)], center = true);
 }
 
-// A knurled panel sunk into the face at z = 0 (the 2D children are its outline).
-module case_knurled_panel() {
-    translate([0, 0, -0.01]) linear_extrude(panel_depth + 0.01) children();
-    translate([0, 0, panel_depth]) case_knurl() children();
-}
+// A knurled panel cut into the face at z = 0 (the 2D children are its outline).
+module case_knurled_panel() case_knurl() children();

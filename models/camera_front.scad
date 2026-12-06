@@ -69,7 +69,7 @@
 // from coming out.
 //
 // Styling (all in one colour): rounded corners and a filleted front edge
-// (case_common.scad); a knurled panel sunk into the front, round the lens and
+// (case_common.scad); a knurled panel cut into the front, round the lens and
 // below the smooth top band; a recessed viewfinder window and the camera's
 // name engraved on the band; a strap lug on each side; a collar round the
 // shutter button; and a knurled trim ring round the lens (part "trim", glued
@@ -510,7 +510,7 @@ assert(sh_z + cap_flange[0] / 2 < depth - case_lip_h - 0.2 && sh_z + sh_pocket /
 assert(case_screws[3][1] + case_boss_d / 2 < sh_box[0][1] - 0.5, "case screw post hits the shutter holder");
 assert(sh_box[1][0] < case_outer[0] - case_wall, "shutter holder past the right wall");
 // Styling
-assert(panel_depth + knurl_depth < plate_t - 0.8, "knurl leaves the front plate too thin");
+assert(knurl_depth < plate_t - 0.8, "knurl leaves the front plate too thin");
 assert(max(name_depth, finder_win[2]) < plate_t - 0.8, "engraving leaves the front plate too thin");
 assert(lens_clear > trim_d / 2 + 0.5, "the knurled panel runs under the lens trim");
 assert(trim_lip_d < trim_d && 2 * (ring_r + fit) < trim_lip_d - 2, "lens trim too thin");
@@ -722,7 +722,7 @@ module panel2d() difference() {
     translate([lens_c[0], lens_c[1]]) circle(r = lens_clear, $fn = 128);
 }
 
-// Everything sunk into the front face: the panel and its knurl, the
+// Everything cut into the front face: the knurled panel, the
 // viewfinder window and the name (mirrored: it is read from the front).
 module face_details() {
     case_knurled_panel() panel2d();
