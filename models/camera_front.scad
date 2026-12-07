@@ -245,11 +245,12 @@ sh_fit       = 0.25;   // play around the body in the pocket (0.15 was tight in 
 sh_rib       = 0.3;    // crush ribs on the pocket's side walls (hold the switch)
 sh_wall      = 1.2;    // holder walls around the pocket
 sh_floor     = 1.2;    // pocket floor under the switch base
-cap_d        = 12.0;   // cap, through the top wall (hole + 0.6)
+cap_hole_d   = 12.6;   // hole in the top wall for the cap
+cap_d        = 11.5;   // cap: 0.55 play a side in its hole (12.0, 0.3 a side, did not go in)
 cap_flange   = [15.0, 1.0];  // disc inside the case: diameter x thickness
 cap_pin      = [2.0, 0.9];   // the cap's two pins into the disc: diameter x length
-cap_pin_r    = 4.0;          // pins off the axis (the plunger is 3.5 across)
-cap_pin_fit  = 0.4;          // disc holes = pin + this (room for the glue)
+cap_pin_r    = 3.8;          // pins off the axis (the plunger is 3.5 across)
+cap_pin_fit  = 0.7;          // disc holes = pin + this (glue room; 0.4 was too tight for one pin)
 cap_proud    = 3.0;    // how far the cap stands out of the top
 cap_gap      = 0.4;    // flange to the top wall: more than the switch's travel (0.25)
 
@@ -532,7 +533,7 @@ sh_base_y  = sh_tip_y - sh_total_h;
 sh_box     = [[sh_x - sh_pocket / 2 - sh_wall, sh_base_y - sh_floor], [sh_x + sh_pocket / 2 + sh_wall, sh_base_y + sh_body_h]];
 cap_len    = case_outer[1] + cap_proud - sh_tip_y;
 assert(sh_pocket - 2 * sh_rib < sh_body, "shutter crush ribs do not grip the switch");
-assert(cap_flange[0] > cap_d + 0.6 + 1.5, "cap flange does not catch under the top wall");
+assert(cap_flange[0] > cap_hole_d + 1.5, "cap flange does not catch under the top wall");
 assert(cap_pin_r - (cap_pin[0] + cap_pin_fit) / 2 > 3.5 / 2 + 0.5, "cap pins over the plunger");
 assert(cap_pin_r + (cap_pin[0] + cap_pin_fit) / 2 < cap_d / 2 - 0.5, "cap pins outside the cap");
 assert(cap_pin[1] <= cap_flange[1], "cap pins stick out under the disc");
@@ -734,7 +735,7 @@ module encoder_pad() {
 // Holes in the top wall: the encoder's bushing and the shutter cap.
 module top_cuts() {
     translate([enc_x, ky_top - 0.01, enc_z]) rotate([-90, 0, 0]) cylinder(d = ec_bush_d, h = case_wall + ky_pad + 0.02, $fn = 48);
-    translate([sh_x, top_in - 0.01, sh_z]) rotate([-90, 0, 0]) cylinder(d = cap_d + 0.6, h = case_wall + 0.02, $fn = 64);
+    translate([sh_x, top_in - 0.01, sh_z]) rotate([-90, 0, 0]) cylinder(d = cap_hole_d, h = case_wall + 0.02, $fn = 64);
 }
 
 module front() {
@@ -798,7 +799,7 @@ module lugs() {
 module shutter_collar() {
     translate([sh_x, case_outer[1] - 0.01, sh_z]) rotate([-90, 0, 0]) difference() {
         cylinder(d = sh_collar[0], h = sh_collar[1] + 0.01, $fn = 64);
-        translate([0, 0, -1]) cylinder(d = cap_d + 1.4, h = sh_collar[1] + 2, $fn = 64);
+        translate([0, 0, -1]) cylinder(d = cap_hole_d + 0.8, h = sh_collar[1] + 2, $fn = 64);
     }
 }
 
