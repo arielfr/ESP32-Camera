@@ -40,6 +40,7 @@
 - [ ] Mejoras del punto 9 (2026-11-28): ver su lista "A verificar en la placa".
 - [ ] **DS3231 y LED flash quitado (punto 11, 2026-11-29):** cablear el módulo y seguir su lista "A verificar en la placa".
 - [ ] Arreglos de la revisión del punto 10 (2026-11-28): ver su lista "A verificar en la placa".
+- [ ] **Batería (2026-12-13):** cablear según la sección "Battery" del README (masa desde `OUT−` del TP4056, no `B−`; polaridad de las pads `BAT+`/`BAT−` de la XIAO). Verificar: arranca con la batería sola y la pantalla prende (VCC y LED a 3V3); el interruptor apagado la apaga; con el interruptor apagado el TP4056 carga (LED rojo → azul/verde); grabar un video de un par de minutos a batería sin reinicios (el monitor serie muestra `[BOOT] Reset reason` si hubo un brownout).
 - [x] (No hizo falta) Si algo falla en ejecución, probar la plataforma de respaldo `55.03.313` (Arduino 3.3.x; la URL está comentada en `platformio.ini`).
 
 ---

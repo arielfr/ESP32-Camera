@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 830" width="960" height="830" font-family="Helvetica, Arial, sans-serif">
-<rect width="960" height="830" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 1040" width="960" height="1040" font-family="Helvetica, Arial, sans-serif">
+<rect width="960" height="1040" fill="#ffffff"/>
 <rect x="555.0" y="182" width="60" height="18" rx="5" fill="#c9c9cf" stroke="#1d1d1f" stroke-width="1.4"/>
 <text x="585.0" y="195" font-size="10" text-anchor="middle" fill="#1d1d1f" font-weight="normal">USB-C</text>
 <rect x="470" y="200" width="230" height="345" rx="10" fill="#f4f4f6" stroke="#1d1d1f" stroke-width="1.6"/>
@@ -187,6 +187,49 @@
 <line x1="614" y1="792" x2="630" y2="792" stroke="#1d1d1f" stroke-width="2"/>
 <line x1="618" y1="796" x2="626" y2="796" stroke="#1d1d1f" stroke-width="2"/>
 <text x="800" y="760" font-size="11" text-anchor="end" fill="#c0392b" font-weight="normal">never 5 V</text>
+<line x1="40" y1="835" x2="920" y2="835" stroke="#9a9aa0" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="40" y="862" font-size="15" text-anchor="start" fill="#1d1d1f" font-weight="bold">Battery (no GPIO)</text>
+<rect x="40" y="885" width="160" height="115" rx="10" fill="#f4f4f6" stroke="#1d1d1f" stroke-width="1.6"/>
+<text x="120.0" y="907" font-size="15" text-anchor="middle" fill="#1d1d1f" font-weight="bold">LiPo 3.7 V</text>
+<text x="120.0" y="924" font-size="11" text-anchor="middle" fill="#6b6b70" font-weight="normal">103450, 2500 mAh</text>
+<circle cx="200" cy="935" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="190" y="940" font-size="15" text-anchor="end" fill="#1d1d1f" font-weight="bold">+</text>
+<circle cx="200" cy="975" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="190" y="980" font-size="15" text-anchor="end" fill="#1d1d1f" font-weight="bold">−</text>
+<rect x="360.0" y="867" width="60" height="18" rx="5" fill="#c9c9cf" stroke="#1d1d1f" stroke-width="1.4"/>
+<text x="390.0" y="880" font-size="10" text-anchor="middle" fill="#1d1d1f" font-weight="normal">USB-C</text>
+<text x="428.0" y="880" font-size="11" text-anchor="start" fill="#6b6b70" font-weight="normal">charging</text>
+<rect x="290" y="885" width="200" height="115" rx="10" fill="#f4f4f6" stroke="#1d1d1f" stroke-width="1.6"/>
+<text x="390.0" y="907" font-size="15" text-anchor="middle" fill="#1d1d1f" font-weight="bold">TP4056</text>
+<text x="390.0" y="924" font-size="11" text-anchor="middle" fill="#6b6b70" font-weight="normal">USB-C, with protection</text>
+<circle cx="290" cy="935" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="300" y="939" font-size="12" text-anchor="start" fill="#1d1d1f" font-weight="normal">B+</text>
+<circle cx="290" cy="975" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="300" y="979" font-size="12" text-anchor="start" fill="#1d1d1f" font-weight="normal">B−</text>
+<circle cx="490" cy="935" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="480" y="939" font-size="12" text-anchor="end" fill="#1d1d1f" font-weight="normal">OUT+</text>
+<circle cx="490" cy="975" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="480" y="979" font-size="12" text-anchor="end" fill="#1d1d1f" font-weight="normal">OUT−</text>
+<path d="M 200,935 L 290,935" fill="none" stroke="#c0392b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 200,975 L 290,975" fill="none" stroke="#1d1d1f" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 490,935 L 600,935" fill="none" stroke="#c0392b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="600" cy="935" r="3" fill="#1d1d1f"/>
+<circle cx="644" cy="935" r="3" fill="#1d1d1f"/>
+<circle cx="644" cy="913" r="3" fill="#fff" stroke="#1d1d1f" stroke-width="1.4"/>
+<line x1="600" y1="935" x2="642" y2="921" stroke="#1d1d1f" stroke-width="2.2"/>
+<text x="652" y="917" font-size="11" text-anchor="start" fill="#6b6b70" font-weight="normal">NC</text>
+<text x="622" y="885" font-size="12" text-anchor="middle" fill="#1d1d1f" font-weight="bold">Power switch</text>
+<text x="622" y="899" font-size="11" text-anchor="middle" fill="#6b6b70" font-weight="normal">SS-12F15</text>
+<rect x="760" y="885" width="160" height="115" rx="10" fill="#f4f4f6" stroke="#1d1d1f" stroke-width="1.6"/>
+<text x="840.0" y="907" font-size="15" text-anchor="middle" fill="#1d1d1f" font-weight="bold">XIAO</text>
+<text x="840.0" y="924" font-size="11" text-anchor="middle" fill="#6b6b70" font-weight="normal">pads on the back</text>
+<circle cx="760" cy="935" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="770" y="939" font-size="12" text-anchor="start" fill="#1d1d1f" font-weight="bold">BAT+</text>
+<circle cx="760" cy="975" r="4" fill="#fff" stroke="#1d1d1f" stroke-width="1.5"/>
+<text x="770" y="979" font-size="12" text-anchor="start" fill="#1d1d1f" font-weight="bold">BAT−</text>
+<path d="M 644,935 L 760,935" fill="none" stroke="#c0392b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 490,975 L 760,975" fill="none" stroke="#1d1d1f" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="40" y="1024" font-size="11" text-anchor="start" fill="#6b6b70" font-weight="normal">OUT−, not B−: the protection chip sits between them. Switch off = camera off; the TP4056 still charges the battery.</text>
 <text x="40" y="30" font-size="18" text-anchor="start" fill="#1d1d1f" font-weight="bold">Wiring</text>
 <text x="40" y="48" font-size="11" text-anchor="start" fill="#6b6b70" font-weight="normal">3V3 = XIAO 3V3 pin</text>
 <text x="158" y="48" font-size="11" text-anchor="start" fill="#6b6b70" font-weight="normal">⏚ = GND</text>

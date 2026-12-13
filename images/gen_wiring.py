@@ -2,7 +2,7 @@
 """Generates images/wiring.svg (wiring diagram for the README)."""
 import sys
 
-W, H = 960, 830
+W, H = 960, 1040
 out = []
 def add(s): out.append(s)
 
@@ -175,6 +175,47 @@ wire([(XR, PY[6]), (900, PY[6]), (900, 605), (620, 605), (620, EPIN['SW']), (EX,
 wire([(EX, EPIN['+']), (EX - 18, EPIN['+'])], C['pwr'], 2); v33(EX - 18, EPIN['+'], 'end')
 wire([(EX, EPIN['GND']), (EX - 18, EPIN['GND'])], C['ink'], 2); gnd(EX - 18, EPIN['GND'])
 text(EX + EW - 10, EPIN['+'] + 4, 'never 5 V', 11, 'end', C['pwr'])
+
+# ---------------- Bottom row: battery, charger, switch, XIAO battery pads ----------------
+add(f'<line x1="40" y1="835" x2="{W - 40}" y2="835" stroke="{C["line"]}" stroke-width="1" stroke-dasharray="4 4"/>')
+text(40, 862, 'Battery (no GPIO)', 15, weight='bold')
+PP, PN = 935, 975                        # y of the + and - lines
+# LiPo cell
+BX, BY, BW = 40, 885, 160
+box(BX, BY, BW, 115, 'LiPo 3.7 V', '103450, 2500 mAh')
+for n, y in (('+', PP), ('−', PN)):
+    pin(BX + BW, y); text(BX + BW - 10, y + 5, n, 15, 'end', weight='bold')
+# TP4056
+CX, CY, CW = 290, 885, 200
+add(f'<rect x="{CX + CW / 2 - 30}" y="{CY - 18}" width="60" height="18" rx="5" fill="#c9c9cf" stroke="{C["ink"]}" stroke-width="1.4"/>')
+text(CX + CW / 2, CY - 5, 'USB-C', 10, 'middle')
+text(CX + CW / 2 + 38, CY - 5, 'charging', 11, color=C['muted'])
+box(CX, CY, CW, 115, 'TP4056', 'USB-C, with protection')
+for n, y in (('B+', PP), ('B−', PN)):
+    pin(CX, y); text(CX + 10, y + 4, n, 12)
+for n, y in (('OUT+', PP), ('OUT−', PN)):
+    pin(CX + CW, y); text(CX + CW - 10, y + 4, n, 12, 'end')
+wire([(BX + BW, PP), (CX, PP)], C['pwr'])
+wire([(BX + BW, PN), (CX, PN)], C['ink'])
+# Slide switch (SPDT used as on/off): middle pin from OUT+, one outer pin to BAT+
+SX = 600
+wire([(CX + CW, PP), (SX, PP)], C['pwr'])
+add(f'<circle cx="{SX}" cy="{PP}" r="3" fill="{C["ink"]}"/>')
+add(f'<circle cx="{SX + 44}" cy="{PP}" r="3" fill="{C["ink"]}"/>')
+add(f'<circle cx="{SX + 44}" cy="{PP - 22}" r="3" fill="#fff" stroke="{C["ink"]}" stroke-width="1.4"/>')
+add(f'<line x1="{SX}" y1="{PP}" x2="{SX + 42}" y2="{PP - 14}" stroke="{C["ink"]}" stroke-width="2.2"/>')
+text(SX + 52, PP - 18, 'NC', 11, color=C['muted'])
+text(SX + 22, PP - 50, 'Power switch', 12, 'middle', weight='bold')
+text(SX + 22, PP - 36, 'SS-12F15', 11, 'middle', C['muted'])
+# XIAO battery pads (on the back of the board)
+PX, PW = 760, 160
+box(PX, 885, PW, 115, 'XIAO', 'pads on the back')
+for n, y in (('BAT+', PP), ('BAT−', PN)):
+    pin(PX, y); text(PX + 10, y + 4, n, 12, weight='bold')
+wire([(SX + 44, PP), (PX, PP)], C['pwr'])
+wire([(CX + CW, PN), (PX, PN)], C['ink'])
+text(40, 1024, 'OUT−, not B−: the protection chip sits between them. '
+     'Switch off = camera off; the TP4056 still charges the battery.', 11, color=C['muted'])
 
 # ---------------- Legend ----------------
 lx, ly = 40, 30

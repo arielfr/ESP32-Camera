@@ -40,7 +40,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 | Shutter button | 1× tactile button |
 | Real-time clock | DS3231 module (e.g. ZS-042) with a CR2032 coin cell. Optional: without it the clock is lost at power-off |
 | Storage | microSD card, FAT32 formatted, in the XIAO Sense slot |
-| Power | 3.7 V Li-ion battery or USB-C |
+| Power | 3.7 V LiPo cell (103450, 2500 mAh, with its own protection board), a TP4056 USB-C charger module with protection and a slide switch (SS-12F15). USB-C on the XIAO also works |
 
 ---
 
@@ -52,7 +52,7 @@ The **XIAO label** is what is printed on the board; the GPIO number is what the 
 
 ![Wiring diagram](images/wiring.svg)
 
-Pin usage at a glance: all 11 XIAO pins are used, and no pad on the board has to be soldered.
+Pin usage at a glance: all 11 XIAO pins are used. The only pads on the board that need soldering are the battery pads on the back (see [Battery](#battery-lipo--tp4056-charger)).
 
 | XIAO label | GPIO | Used by |
 |---|---|---|
@@ -128,6 +128,25 @@ The module's own SD slot (`SD_*` pins) is **not connected**: photos and videos g
 - The EEPROM on the module (AT24C32, address 0x57) is not used.
 - Without the module everything works, but the clock is lost when the camera is powered off.
 
+### Battery (LiPo + TP4056 charger)
+
+The battery doesn't use any GPIO. The TP4056 charges it through its own USB-C port (the one on the case's left wall). The switch is between the charger and the XIAO, so the battery charges with the camera off.
+
+| From | To | Notes |
+|---|---|---|
+| Battery `+` (red) | TP4056 `B+` | |
+| Battery `−` (black) | TP4056 `B−` | |
+| TP4056 `OUT+` | Switch, middle pin | |
+| Switch, one outer pin | XIAO `BAT+` pad | The other outer pin is not connected |
+| TP4056 `OUT−` | XIAO `BAT−` pad | **`OUT−`, not `B−`** |
+| TP4056 `IN+` / `IN−` | not connected | Only for an external 5 V input; its USB-C is wired to them |
+
+- **XIAO battery pads:** `BAT+` and `BAT−` are on the back of the XIAO, marked on the silkscreen. Check the polarity before you solder: a reversed battery destroys the board. They are small SMD pads, so tin the wire first and use little heat. If the Sense board gets in the way, unplug it (it's a press-fit connector). Never use the XIAO's `5V` pin for the battery.
+- **Why `OUT−` and not `B−`:** on TP4056 modules with protection, the protection chip (DW01 + MOSFET) switches the negative side between `B−` and `OUT−`. If you take the ground from `B−`, nothing cuts the camera off when the battery is flat.
+- **Charging:** plug a USB-C cable into the TP4056. Its red LED is on while charging and turns blue/green when the battery is full (about 2.5–3 h for 2500 mAh at 1 A). Charge with the switch **off**: with the camera on, its current confuses the end-of-charge detection.
+- **The XIAO's own USB-C** (for flashing and the serial monitor) works with the switch either way. With the switch on, the XIAO's built-in charger also charges the battery slowly (~100 mA). Don't plug in both USB-C cables with the switch on.
+- **No battery level on screen:** reading the voltage would need a free ADC pin, and there are none left.
+
 ### Built into the XIAO ESP32-S3 Sense (no wiring)
 
 | Part | Pins |
@@ -142,7 +161,7 @@ TFT, touch and SD share one SPI bus (`SPI2_HOST`), so every access in the firmwa
 
 - When the board runs from the battery connector, the XIAO's 5 V pin is disabled. Power the **TFT VCC and LED from 3V3** so the display works on battery too.
 - If the panel does not light up on 3.3 V, check the module's **J1** jumper: bridge it to bypass the on-board regulator. Only do this if needed; the tested module worked from 3.3 V without it.
-- The original build was soldered on perfboard and powered by a 3.7 V 18650 Li-ion cell; this fork has been tested on a breadboard over USB.
+- The original build was soldered on perfboard and powered by a 3.7 V 18650 Li-ion cell. The display, touch, SD, encoder and shutter of this fork were tested over USB; the battery wiring above isn't tested yet.
 
 ---
 
