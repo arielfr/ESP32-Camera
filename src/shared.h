@@ -27,6 +27,11 @@
 // Boot button (GPIO 0) — disabled in Phase 10.
 // Mirror toggle and WiFi entry are accessible via encoder menu.
 #define SD_CS_PIN         21
+// SD card SPI clock. 20 MHz worked on the breadboard, but once soldered (longer
+// wires on the shared MISO, also the touch's T_DO) the card's write responses
+// came back corrupted and every photo failed. 10 MHz writes cleanly and still
+// keeps video at ~10 FPS (measured 2026-12-13).
+#define SD_SPI_HZ         10000000
 
 #define SHUTTER_BTN_PIN_2 5
 

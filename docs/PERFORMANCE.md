@@ -1,6 +1,6 @@
 # Mediciones de performance
 
-Mediciones en el hardware real del fork: XIAO ESP32-S3 Sense (OV2640), pantalla ILI9488 3.5" por SPI a 40 MHz y SD por SPI a 20 MHz. La pantalla, la SD y el touch comparten el bus. Las fechas son las de la medición.
+Mediciones en el hardware real del fork: XIAO ESP32-S3 Sense (OV2640), pantalla ILI9488 3.5" por SPI a 40 MHz y SD por SPI a 20 MHz (desde el 2026-12-13, a 10 MHz: ver más abajo). La pantalla, la SD y el touch comparten el bus. Las fechas son las de la medición.
 
 Para repetirlas, compilá con los logs de diagnóstico:
 
@@ -105,6 +105,7 @@ Con JPEGDEC 1.8.5 (`src/jpeg_view.cpp`: decodifica al tamaño nativo más cercan
 ## Descartado
 
 - SD a más de 20 MHz: ganancia chica, riesgo de corromper la SD.
+- **SD a 10 MHz (2026-12-13):** con el cableado soldado, a 20 MHz la SD devolvía respuestas corruptas al escribir (`sdWriteSectors(): Multi-block write failed (token=0xca)`) y fallaban todas las fotos; a 4 y 10 MHz escribe bien. A 10 MHz: foto de ~80 KB en ~130 ms, video a 9,68 FPS con audio sincronizado. Constante `SD_SPI_HZ` en `shared.h`. Las mediciones de arriba son con 20 MHz.
 - Cambiar el modo de la cámara sin reiniciarla (RGB565 ↔ JPEG): el driver no lo soporta de forma segura.
 - SPI de la pantalla a 80 MHz o a 16 bits: el ILI9488 no lo soporta.
 - Agrupar varios frames por cada uso del mutex al grabar: frena el preview y no ahorra bytes.

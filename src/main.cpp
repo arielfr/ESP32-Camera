@@ -645,7 +645,7 @@ static void taskSDMonitor(void *pvParameters) {
 
       if (SD.cardType() == CARD_NONE || SD.totalBytes() == 0) {
         SD.end();
-        if (!SD.begin(SD_CS_PIN, SPI, 20000000)) {
+        if (!SD.begin(SD_CS_PIN, SPI, SD_SPI_HZ)) {
           currentMount = false;
           msg = "NO SD CARD";
         }
