@@ -60,6 +60,14 @@ window_margin = 0.5;
 // pixels (the touch area starts right at the active area).
 window_chamfer = 1.5;
 
+/* ---------------- Depth behind the display ---------------- */
+// With the board wired, the display's header pins (8.4 past its PCB) touched the
+// perfboard in the front. The walls and the case screw tubes go on this much
+// past the display PCB's back before the seam, so the front stays as it is.
+// 18, not 15: with it the case screws are a standard length (M3 x 30 = 12 + 18).
+back_extra     = 18.0;
+case_screw_len = 30;   // M3 countersunk length that matches back_extra (12 without it)
+
 /* ---------------- Styling ---------------- */
 // Knurled panels on the blind bands beside the display, below the smooth top
 // band (the same line and knurl as the front: case_common.scad). The right
@@ -72,7 +80,8 @@ $fn = 64;
 
 /* ---------------- Derived ---------------- */
 boss_h   = glass_stack + boss_gap;
-wall_h   = plate_t + boss_h + pcb_t;   // wall ends flush with the PCB back
+pcb_back = plate_t + boss_h + pcb_t;   // display PCB's back
+wall_h   = pcb_back + back_extra;      // the wall goes on past it to the seam
 outer    = case_outer;
 glass_y0 = (pcb[1] - glass_size[1]) / 2;
 aa_y0    = (pcb[1] - aa_size[1]) / 2;
@@ -90,9 +99,11 @@ for (c = case_screws)
 assert(case_fillet <= plate_t, "face fillet deeper than the plate");
 assert(tft_x0 - fit - end_rib_t > wall_t && tft_x0 + pcb[0] + fit + end_rib_t < outer[0] - wall_t,
        "display does not fit between the walls");
-// Screw tip past the seam (the PCB back), with the head 0.2 under the face:
-// echo(screw_len - (wall_h - 0.2)) has to be about the insert length (4).
-echo(str("Case screws: M3 countersunk x 12 reach ", 12 - (wall_h - 0.2), " mm into the front"));
+// Screw tip past the seam, with the head 0.2 under the face: about the insert
+// length (4) into the front, whose insert holes are 5 deep.
+screw_reach = case_screw_len - (wall_h - 0.2);
+echo(str("Case screws: M3 countersunk x ", case_screw_len, " reach ", screw_reach, " mm into the front"));
+assert(screw_reach > 3.5 && screw_reach < 5.0, "case_screw_len does not match back_extra");
 
 win_x = [tft_x0 + aa_x0 - window_margin - window_chamfer, tft_x0 + aa_x0 + aa_size[0] + window_margin + window_chamfer];
 // The knurl can run over the display bosses: the insert holes stop 1.8 under the face.
@@ -140,17 +151,26 @@ module bezel() {
             // Lip past the PCB back, over the front's rebate.
             translate([0, 0, wall_h - 0.01]) linear_extrude(case_lip_h + 0.01)
                 difference() { case_outline2d(0); case_outline2d(case_lip_t); }
-            // Ribs at the display PCB's short ends.
+            // Ribs at the display PCB's short ends, up to its back only (the
+            // header's wires run past them in the extra depth).
             for (x = [tft_x0 - fit - end_rib_t, tft_x0 + pcb[0] + fit])
-                translate([x, w - 0.01, plate_t - 0.01]) cube([end_rib_t, outer[1] - 2 * w + 0.02, wall_h - plate_t + 0.01]);
+                translate([x, w - 0.01, plate_t - 0.01]) cube([end_rib_t, outer[1] - 2 * w + 0.02, pcb_back - plate_t + 0.01]);
             // Display bosses, trimmed so they never touch the glass.
             difference() {
                 for (h = holes) translate([tft_x0 + h[0], tft_y0 + h[1], plate_t - 0.01])
                     cylinder(d = boss_d, h = boss_h + 0.01);
                 glass_keepout();
             }
-            // Case screw tubes in the blind bands, up to the seam.
-            for (c = case_screws) translate([c[0], c[1], plate_t - 0.01]) cylinder(d = tube_d, h = wall_h - plate_t + 0.01);
+            // Case screw tubes in the blind bands, up to the seam. With back_extra
+            // they are tall, so each one is joined to its end wall (and the bottom
+            // ones to the bottom wall too) instead of standing free.
+            for (c = case_screws) translate([0, 0, plate_t - 0.01]) linear_extrude(wall_h - plate_t + 0.01)
+                hull() {
+                    translate(c) circle(d = tube_d);
+                    tx = c[0] < outer[0] / 2 ? 0 : outer[0] - w - 0.01;
+                    translate([tx, c[1] - tube_d / 2]) square([w + 0.01, tube_d]);
+                    if (c[1] < outer[1] / 2) translate([c[0] - tube_d / 2, 0]) square([tube_d, w + 0.01]);
+                }
         }
         window();
         case_knurled_panel() band_panels2d();

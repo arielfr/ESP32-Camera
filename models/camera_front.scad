@@ -163,7 +163,7 @@ sw_z         = 9.0;           // switch centre depth (model Z, from the front fa
 /* ---------------- Case screws ---------------- */
 // M3 heat-set inserts (typical: 4.6-5.0 OD -> 4.0-4.2 hole, ~0.5 under the OD).
 insert_hole_d = 4.0;
-insert_len    = 4.0;   // insert length; the hole is 1 deeper (M3x12 screws reach 4.3 in)
+insert_len    = 4.0;   // insert length; the hole is 1 deeper (the case screws reach 4.3 in)
 case_boss_d   = 8.0;   // boss diameter around the insert
 case_boss_z0  = 12.5;  // where the hanging boss's 45-degree underside meets the walls: above the charger
 

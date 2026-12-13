@@ -52,7 +52,7 @@ tft_hdr_x = tft_x0 + tft_pcb[0] - 2.00;                       // header pin cent
 tft_hole_off   = [3.00, 3.42];   // hole centre from the PCB corner
 tft_hole_pitch = [92.00, 49.50]; // hole centre to centre
 
-// Case screws: M3 countersunk (ISO 10642 / DIN 7991) x 12 from the bezel's
+// Case screws: M3 countersunk (ISO 10642 / DIN 7991) x 30 (case_screw_len in the bezel) from the bezel's
 // face, in its blind bands beside the display, into heat-set inserts in the
 // front. Two per side, close to the end walls; in the front they hang from
 // the walls (nothing stands on the plate under them). The bottom ones keep their
