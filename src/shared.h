@@ -315,8 +315,8 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define MENU_MAIN_ITEMS 5                    // tiles
 #define MENU_MAIN_BACK  MENU_MAIN_ITEMS      // encoder cursor on the header back button
 #define MENU_MAIN_SLOTS (MENU_MAIN_ITEMS + 1)
-#define SETTINGS_ID_COUNT 19   // setting ids 0..18 (names / values tables)
-#define SETTINGS_COUNT  16     // rows shown in Settings
+#define SETTINGS_ID_COUNT 20   // setting ids 0..19 (names / values tables)
+#define SETTINGS_COUNT  17     // rows shown in Settings
 // Rows are shown in this order; values are setting ids (the indices used by the
 // settings code and the value table). New ids go at the end so existing ids keep
 // their meaning; the table places them where they belong on screen.
@@ -327,8 +327,10 @@ static constexpr UiRect TL_STOP_BTN  = { 252, 248, 204, 64 };
 #define SET_ID_TOUCH_CAL 16
 #define SET_ID_CLOCK     17    // Date & Time: opens the clock editor
 #define SET_ID_DATE_FMT  18    // date stamp order: MM DD 'YY or DD MM 'YY
+#define SET_ID_SCREEN_FLIP 19  // whole display turned 180 degrees (panel mounted upside down)
 static constexpr uint8_t SETTINGS_ORDER[SETTINGS_COUNT] = {
-  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, SET_ID_CLOCK, SET_ID_DATE_FMT, 12, 14, 15, SET_ID_TOUCH_CAL
+  0, 1, 2, 3, 4, 6, 7, SET_ID_PHOTO_Q, 9, 10, SET_ID_CLOCK, SET_ID_DATE_FMT, 12, 14, 15,
+  SET_ID_SCREEN_FLIP, SET_ID_TOUCH_CAL
 };
 // Self-timer choices (seconds, 0 = off), cycled by the viewfinder TIMER button
 static constexpr int SELFTIMER_STEPS[] = { 0, 3, 5, 10 };
@@ -406,6 +408,7 @@ struct CameraSettings {
   int selftimer_seconds;   // 0=off, 3, 5, or 10 seconds (default: 0)
   int slideshow_interval;  // seconds per slide: 3, 5, or 10 (default: 5)
   int date_format;         // date stamp: 0 = MM DD 'YY (default), 1 = DD MM 'YY
+  int screen_flip;         // 0/1: display turned 180 degrees (default: 1, as the case mounts it)
 };
 
 typedef struct { int idx; size_t len; } RecFrame;
@@ -626,6 +629,10 @@ void runSlideshow();
 // ================= FUNCTION PROTOTYPES — settings.cpp =================
 void loadCameraSettings();
 void saveCameraSettings();
+// Turns the panel (and the touch mapping) 180 degrees to match camSettings.screen_flip.
+// Called at boot and when the setting is confirmed; the caller redraws the screen.
+void applyScreenFlip();
+extern std::atomic<bool> screenFlipped;   // orientation the panel currently has (touch reads it)
 // withEffect = false: video, which is always recorded without the image effect.
 void applySettings(sensor_t *s, bool withEffect = true);
 void drawSettingsMenu();

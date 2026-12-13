@@ -149,9 +149,15 @@ static bool readTouchRaw(bool &pressed, int &rx, int &ry) {
   return true;
 }
 
+// The calibration maps to the upright orientation (rotation 1); with Screen Flip
+// the drawing is turned 180 degrees, so the touch point is turned with it.
 static void rawToUi(int rx, int ry, int &x, int &y) {
   x = (int)lroundf(touchCal[0] * rx + touchCal[1] * ry + touchCal[2]);
   y = (int)lroundf(touchCal[3] * rx + touchCal[4] * ry + touchCal[5]);
+  if (screenFlipped) {
+    x = SCREEN_W - 1 - x;
+    y = SCREEN_H - 1 - y;
+  }
 }
 
 static inline bool insideUi(int x, int y) {
@@ -557,6 +563,14 @@ void runTouchCalibration() {
   // Targets near the panel corners (panel coordinates)
   static const float tx[4] = { 30, SCREEN_W - 30, SCREEN_W - 30, 30 };
   static const float ty[4] = { 30, 30, SCREEN_H - 30, SCREEN_H - 30 };
+  // The fit is stored for the upright orientation: with Screen Flip, the target
+  // drawn at (tx, ty) is at (W-1-tx, H-1-ty) of the upright panel.
+  const bool flip = screenFlipped;
+  float ux[4], uy[4];
+  for (int i = 0; i < 4; i++) {
+    ux[i] = flip ? SCREEN_W - 1 - tx[i] : tx[i];
+    uy[i] = flip ? SCREEN_H - 1 - ty[i] : ty[i];
+  }
   float rx[4], ry[4];
   bool ok = true;
 
@@ -567,12 +581,12 @@ void runTouchCalibration() {
   }
 
   float cal[6];
-  if (ok) ok = fitAxis(rx, ry, tx, 4, &cal[0]) && fitAxis(rx, ry, ty, 4, &cal[3]);
+  if (ok) ok = fitAxis(rx, ry, ux, 4, &cal[0]) && fitAxis(rx, ry, uy, 4, &cal[3]);
   if (ok) {
     // Reject a bad fit (e.g. a missed target): every point must map back close
     for (int i = 0; i < 4 && ok; i++) {
-      float ex = cal[0] * rx[i] + cal[1] * ry[i] + cal[2] - tx[i];
-      float ey = cal[3] * rx[i] + cal[4] * ry[i] + cal[5] - ty[i];
+      float ex = cal[0] * rx[i] + cal[1] * ry[i] + cal[2] - ux[i];
+      float ey = cal[3] * rx[i] + cal[4] * ry[i] + cal[5] - uy[i];
       if (fabsf(ex) > 15 || fabsf(ey) > 15) ok = false;
     }
   }

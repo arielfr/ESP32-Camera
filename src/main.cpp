@@ -180,6 +180,7 @@ void setup() {
 
   // Load camera settings from NVS
   loadCameraSettings();
+  applyScreenFlip();   // before anything is drawn
   {
     Preferences p;
     p.begin("cam", true);
@@ -1137,6 +1138,7 @@ static void handleNavEvent(const InputEvent &ev) {
           case 13: val = &camSettings.selftimer_seconds; break;
           case 14: val = &camSettings.slideshow_interval; break;
           case SET_ID_DATE_FMT: val = &camSettings.date_format; lo = 0; hi = 1; break;
+          case SET_ID_SCREEN_FLIP: val = &camSettings.screen_flip; lo = 0; hi = 1; break;
         }
         if (val) {
           if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
@@ -1186,6 +1188,7 @@ static void handleNavEvent(const InputEvent &ev) {
             // Confirm edit — save to NVS immediately
             settingsEditing = false;
             saveCameraSettings();
+            if (sid == SET_ID_SCREEN_FLIP) applyScreenFlip();   // on confirm, not while turning
             galleryNeedsRedraw = true;
             if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
           } else if (ev.type == INPUT_ENC_LONG) {

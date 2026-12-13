@@ -19,6 +19,7 @@ void loadCameraSettings() {
   camSettings.selftimer_seconds  = p.getInt("stimer", 0);
   camSettings.slideshow_interval = p.getInt("slidiv", 5);
   camSettings.date_format        = constrain(p.getInt("datefmt", 0), 0, 1);
+  camSettings.screen_flip        = constrain(p.getInt("scrflip", 1), 0, 1);
   const bool vflipMigrated = p.getBool("vflipmig", false);
   const bool fxMigrated = p.getBool("fxmig", false);
   p.end();
@@ -76,8 +77,23 @@ void saveCameraSettings() {
   p.putInt("stimer", camSettings.selftimer_seconds);
   p.putInt("slidiv", camSettings.slideshow_interval);
   p.putInt("datefmt", camSettings.date_format);
+  p.putInt("scrflip", camSettings.screen_flip);
   p.end();
   Serial.println("[NVS] Camera settings saved.");
+}
+
+std::atomic<bool> screenFlipped{false};
+
+void applyScreenFlip() {
+  const bool want = camSettings.screen_flip != 0;
+  if (want == screenFlipped) return;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    tft.setFlipped(want);
+    tft.fillScreen(TFT_BLACK);
+    xSemaphoreGive(spiMutex);
+  }
+  screenFlipped = want;
+  Serial.printf("[TFT] Screen %s\n", want ? "turned 180 degrees" : "upright");
 }
 
 void applySettings(sensor_t *s, bool withEffect) {
@@ -149,7 +165,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     camSettings.timelapse_interval, camSettings.rec_max_seconds,
     0 /* 11: retired Flashlight */, resetCounterConfirm,
     camSettings.selftimer_seconds, camSettings.slideshow_interval,
-    resetCounterConfirm, 0, 0, camSettings.date_format
+    resetCounterConfirm, 0, 0, camSettings.date_format, camSettings.screen_flip
   };
   const int v = vals[i];
   if (i == 12) {                    // Reset counters — action row
@@ -175,7 +191,7 @@ static void formatSettingValue(int i, bool editing, char *valBuf, size_t n) {
     snprintf(valBuf, n, "%s", wbLabels[constrain(v, 0, 4)]);
   } else if (i == 5) {
     snprintf(valBuf, n, "%s", FX_NAMES[constrain(v, 0, FX_COUNT - 1)]);
-  } else if (i == 6 || i == 7) {    // Mirror, Flip
+  } else if (i == 6 || i == 7 || i == SET_ID_SCREEN_FLIP) {    // Mirror, Flip, Screen Flip
     snprintf(valBuf, n, "%s", v ? "On" : "Off");
   } else if (i == 9 || i == 10) {
     if (i == 10 && v == 0) snprintf(valBuf, n, "Off");
@@ -201,7 +217,8 @@ void drawSettingsMenu() {
     "Brightness", "Contrast", "Saturation", "AE Level",
     "White Balance", "Effect", "H Mirror", "V Flip", "Photo Quality",
     "TL Interval", "Rec Limit", "(retired)", "Reset Counter",
-    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib", "Date & Time", "Date Format"
+    "Self Timer", "Slide Interval", "Reset WiFi", "Touch Calib", "Date & Time", "Date Format",
+    "Screen Flip"
   };
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {

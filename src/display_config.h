@@ -96,6 +96,13 @@ public:
     setRotation(1);
     fillScreen(TFT_BLACK);
   }
+
+  // Landscape the right way up (rotation 1) or turned 180 degrees (rotation 3),
+  // for a panel mounted upside down. The panel does the turn (MADCTL), so drawing
+  // costs the same either way.
+  void setFlipped(bool flipped) {
+    setRotation(flipped ? 3 : 1);
+  }
 };
 
 #endif // DISPLAY_CONFIG_H
