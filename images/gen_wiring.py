@@ -2,7 +2,7 @@
 """Generates images/wiring.svg (wiring diagram for the README)."""
 import sys
 
-W, H = 960, 1040
+W, H = 960, 1060
 out = []
 def add(s): out.append(s)
 
@@ -197,25 +197,30 @@ for n, y in (('OUT+', PP), ('OUT−', PN)):
     pin(CX + CW, y); text(CX + CW - 10, y + 4, n, 12, 'end')
 wire([(BX + BW, PP), (CX, PP)], C['pwr'])
 wire([(BX + BW, PN), (CX, PN)], C['ink'])
-# Slide switch (SPDT used as on/off): middle pin from OUT+, one outer pin to BAT+
-SX = 600
-wire([(CX + CW, PP), (SX, PP)], C['pwr'])
-add(f'<circle cx="{SX}" cy="{PP}" r="3" fill="{C["ink"]}"/>')
-add(f'<circle cx="{SX + 44}" cy="{PP}" r="3" fill="{C["ink"]}"/>')
-add(f'<circle cx="{SX + 44}" cy="{PP - 22}" r="3" fill="#fff" stroke="{C["ink"]}" stroke-width="1.4"/>')
-add(f'<line x1="{SX}" y1="{PP}" x2="{SX + 42}" y2="{PP - 14}" stroke="{C["ink"]}" stroke-width="2.2"/>')
-text(SX + 52, PP - 18, 'NC', 11, color=C['muted'])
-text(SX + 22, PP - 50, 'Power switch', 12, 'middle', weight='bold')
-text(SX + 22, PP - 36, 'SS-12F15', 11, 'middle', C['muted'])
+# Slide switch (SPDT used as on/off), drawn as the part: body on top, three pins
+# below. Middle pin (common) from OUT+, one outer pin to BAT+, the other free.
+SB = 560                                   # left edge of the switch body
+SPX = {'L': SB + 20, 'M': SB + 60, 'R': SB + 100}
+SPY = 915                                  # pin tips
+text(SB + 60, 862, 'Power switch (SS-12F15)', 12, 'middle', weight='bold')
+add(f'<rect x="{SB}" y="870" width="120" height="28" rx="4" fill="{C["box"]}" stroke="{C["ink"]}" stroke-width="1.6"/>')
+for k, lbl in (('L', 'free'), ('M', 'middle'), ('R', 'to BAT+')):
+    add(f'<line x1="{SPX[k]}" y1="898" x2="{SPX[k]}" y2="{SPY - 4}" stroke="{C["ink"]}" stroke-width="2"/>')
+    pin(SPX[k], SPY)
+    text(SPX[k], 888, lbl, 9, 'middle', C['muted'] if k == 'L' else C['ink'])
+wire([(CX + CW, PP), (SPX['M'], PP), (SPX['M'], SPY + 4)], C['pwr'])
+wire([(SPX['R'], SPY + 4), (SPX['R'], SPY + 8), (SB + 140, SPY + 8), (SB + 140, PP)], C['pwr'])
 # XIAO battery pads (on the back of the board)
 PX, PW = 760, 160
 box(PX, 885, PW, 115, 'XIAO', 'pads on the back')
 for n, y in (('BAT+', PP), ('BAT−', PN)):
     pin(PX, y); text(PX + 10, y + 4, n, 12, weight='bold')
-wire([(SX + 44, PP), (PX, PP)], C['pwr'])
+wire([(SB + 140, PP), (PX, PP)], C['pwr'])
 wire([(CX + CW, PN), (PX, PN)], C['ink'])
-text(40, 1024, 'OUT−, not B−: the protection chip sits between them. '
-     'Switch off = camera off; the TP4056 still charges the battery.', 11, color=C['muted'])
+text(40, 1024, 'Switch: the middle pin (common) gets OUT+, one outer pin goes to BAT+, the other outer pin stays free. '
+     'Off = camera off; the TP4056 still charges.', 11, color=C['muted'])
+text(40, 1042, 'Either outer pin works: it only decides which slider position is ON (check with a multimeter). '
+     'OUT−, not B−: the protection chip sits between them.', 11, color=C['muted'])
 
 # ---------------- Legend ----------------
 lx, ly = 40, 30
