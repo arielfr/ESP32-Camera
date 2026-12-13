@@ -14,7 +14,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 
 ## Build y pruebas
 - Un solo entorno: `ili9488` (3.5" 320×480 con touch XPT2046). El soporte del ST7789 original se quitó (2026-11-28); sigue en el repo de origen. No volver a agregar `#if` por pantalla.
-- Compilar: `pio run -e ili9488`. Flashear: `pio run -e ili9488 -t upload`. Monitor serie: `pio device monitor -b 115200`.
+- Compilar: `pio run -e ili9488`. Flashear: `pio run -e ili9488 -t upload` (por WiFi, con la cámara en WiFi Transfer: `--upload-port camera.local`). Monitor serie: `pio device monitor -b 115200`.
 - Toolchain: plataforma **pioarduino** fijada en `platformio.ini` (Arduino-ESP32 4.x, IDF 6.x, GCC 15). En VS Code se usa la extensión **pioarduino IDE**; no instalar a la vez la oficial PlatformIO IDE.
 - El código C se compila como `-std=gnu17` (y se quita `-std=gnu23`) porque `ricmoo/QRCode` define su propio `bool`. No sacar esos flags.
 - Las versiones de las librerías están fijadas a versiones exactas.
@@ -32,7 +32,7 @@ Este archivo describe solo la **estructura estable**. Los detalles (valores, pin
 | `gallery.cpp` | Galería (grilla y detalle), miniaturas guardadas en la SD (`/.thumbs`, se generan al sacar la foto; al borrar un archivo llamar a `thumbRemoveFile`), extracción de frames de AVI, reproducción de video, slideshow. |
 | `avi_writer.cpp` | Escritura de AVI (MJPEG + PCM): header, chunks, `idx1`, LIST INFO. |
 | `exif_writer.cpp` | Bloque EXIF APP1 precalculado en el boot, que se inyecta en cada JPEG. |
-| `wifi_server.cpp` | Modo AP (credenciales en NVS), mDNS (`camera.local`) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. |
+| `wifi_server.cpp` | Modo AP (credenciales en NVS), mDNS (`camera.local`) + `AsyncWebServer`: administrador de archivos (HTML/JS en `INDEX_HTML`) y API `/api/*`. Todo parámetro `file=` pasa por `validateFileParam`. Actualización de firmware por WiFi, solo en ese modo: subida desde el portal (`/api/update`) y ArduinoOTA (espota, tarea `ota`); mientras escribe, `otaActive` impide salir de la pantalla. |
 | `qr_render.cpp` | Pantalla WiFi: QR `WIFI:` para unirse a la red + QR de la URL del portal, con los datos en texto. |
 | `sw_effects.cpp` | Efectos por software (Vignette, Grain, Pixel, Old, Scanlines, Light Leak, GB Camera) sobre RGB565: por frame en el preview y, en la foto HD, decodificar → efecto → recomprimir (`swEffectPhoto`, buffers reservados en el boot). Los tamaños se escalan con el ancho de la imagen. |
 | `date_stamp.cpp` | Fecha estilo cámara de rollo (7 segmentos naranjas, inclinados, con brillo) sobre RGB565 big-endian: la dibuja `taskDisplay` en el preview y `swEffectPhoto` en la foto HD antes de recomprimir. Botón DATE de la barra del viewfinder (`dateStampOn`, NVS `cam`/`dstamp`). |

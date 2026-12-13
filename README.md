@@ -18,7 +18,7 @@ A compact retro-styled digital camera built on the Seeed Studio XIAO ESP32-S3 Se
 - **Date Stamp** — Optional film-camera style date (orange 7-segment digits) burned into the corner of each photo, toggled with the viewfinder's DATE button
 - **Real-Time Clock** — A DS3231 module with a coin cell keeps the date and time while the camera is off, so photos always get the right EXIF date. Set it from **Settings → Date & Time** or by opening the WiFi portal
 - **FPS Counter & SD Status** — Frame rate and SD card health in the viewfinder's button column
-- **WiFi File Server** — AP mode with a tabbed HTML file manager (Photos / Videos tabs with file count badges, sorted newest-first); download with browser progress bar, preview, delete individual files, **bulk-select and delete multiple files**, or **delete all** photos/videos in one tap; video thumbnail support; **two QR codes** on the TFT: one joins the network, the other opens the portal; configurable network name and password from the portal; clock sync from the browser for EXIF dates
+- **WiFi File Server** — AP mode with a tabbed HTML file manager (Photos / Videos tabs with file count badges, sorted newest-first); download with browser progress bar, preview, delete individual files, **bulk-select and delete multiple files**, or **delete all** photos/videos in one tap; video thumbnail support; **two QR codes** on the TFT: one joins the network, the other opens the portal; configurable network name and password from the portal; clock sync from the browser for EXIF dates; **firmware updates over WiFi** from the portal or from PlatformIO
 - **On-Device Gallery** — Browse photos and videos in a **4×3 thumbnail grid** (12 items per page); tap (or encoder click) to open a detail view; video thumbnails show a play icon overlay; Prev / Next buttons and a page indicator
 - **Silent Video Playback** — Plays AVI recordings on the TFT by parsing MOVI JPEG chunks; frame timing derived from the AVI header's `microSecPerFrame` for accurate real-time speed; pause/resume/stop by touch or encoder
 - **File Deletion** — Delete photos and videos directly from the device with a confirmation dialog
@@ -211,6 +211,7 @@ The project is built with PlatformIO using the **pioarduino** platform (Arduino-
 4. **Build:** `pio run -e ili9488`
 5. **Upload:** connect the XIAO via USB-C, then `pio run -e ili9488 -t upload`
 6. **Monitor:** `pio device monitor -b 115200` (serial monitor at **115200 baud**)
+7. **Later updates can go over WiFi**, without the USB cable: see [Firmware update over WiFi](#firmware-update-over-wifi). The first flash has to be over USB.
 
 The Arduino IDE is not supported: the build depends on the pinned platform, library versions and compiler flags in `platformio.ini`.
 
@@ -319,6 +320,20 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - The API only accepts root-level `.jpg` / `.avi` file names (no paths)
 - Exit with the header **<** button (encoder click or long press). You return to the main menu. The touch panel ignores other taps here so a stray touch does not drop the connection.
 
+### Firmware update over WiFi
+Open **WiFi Transfer** on the camera and join its network. There are two ways to install a new firmware:
+
+- **From the portal:** build it (`pio run -e ili9488`), open `http://camera.local`, expand **Firmware update** at the bottom, choose `.pio/build/ili9488/firmware.bin` and tap **Install**. This works from a phone too, if the file is on it.
+- **From PlatformIO,** with the computer on the camera's network:
+  ```bash
+  pio run -e ili9488 -t upload --upload-port camera.local
+  ```
+  PlatformIO switches to network upload (espota) by itself when the port is a `.local` name or an IP (`192.168.4.1` if `.local` doesn't resolve). The computer has to accept incoming connections from the camera: if the macOS firewall asks, allow Python.
+
+While it installs, the camera shows a progress bar and can't leave the WiFi screen. When it finishes it restarts into the new firmware and starts on the viewfinder (open WiFi Transfer again for another update). The new firmware goes into the second app slot of the flash and is checked before the camera switches to it, so a failed or interrupted upload keeps the current one. A firmware that is installed fine but doesn't start can only be fixed over USB.
+
+**Security:** anyone on the camera's network can install a firmware while WiFi Transfer is open. The network is open by default: set a password in **WiFi settings** to restrict it.
+
 ---
 
 ## Source Code Structure
@@ -378,6 +393,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 | taskRecorder | 0 | 4 | 8 KB | SD write, I2S audio read, AVI chunk output |
 | taskDisplay | 1 | 3 | 16 KB | TFT frame rendering, menus, gallery UI, video playback |
 | taskCapture | 1 | 6 | 8 KB | Camera capture, state transitions, display/recorder buffer copy |
+| ota | 0 | 1 | 8 KB | Only in WiFi Transfer: network firmware updates (ArduinoOTA) |
 
 **Synchronisation primitives:**
 - `spiMutex` serialises all SPI bus access (TFT, SD and touch share `SPI2_HOST`)

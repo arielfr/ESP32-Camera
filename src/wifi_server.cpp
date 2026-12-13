@@ -2,6 +2,8 @@
 #include <sys/time.h>
 #include <time.h>
 #include <ESPmDNS.h>
+#include <Update.h>
+#include <ArduinoOTA.h>
 
 // ================= WIFI FILE SERVER =================
 // WiFi server global — only used in this module.
@@ -86,6 +88,13 @@ summary{cursor:pointer;font-weight:600;color:#fff}
  <input type="password" id="wPass" maxlength="63" autocomplete="new-password">
  <div class="hint" id="wHint"></div>
  <button class="btn btn-dl" onclick="saveWifi()">Save</button>
+</div></details>
+<details id="fwBox"><summary>&#11014; Firmware update</summary>
+<div class="wifi-form">
+ <label for="fwFile">Firmware file (firmware.bin)</label>
+ <input type="file" id="fwFile" accept=".bin" style="margin-top:6px;color:#ccc">
+ <div class="hint" id="fwHint">Build it with <code>pio run -e ili9488</code>: the file is <code>.pio/build/ili9488/firmware.bin</code>. The camera restarts when it finishes; if anything fails it keeps the current firmware.</div>
+ <button class="btn btn-dl" onclick="uploadFw()">Install</button>
 </div></details>
 <div class="modal-bg" id="modalBg"><div class="modal"><p id="modalMsg">Delete?</p><div class="btns"><button class="btn btn-dl" onclick="closeModal()">Cancel</button><button class="btn btn-del" id="modalDel">Delete</button></div></div></div>
 <script>
@@ -233,6 +242,25 @@ function saveWifi(){
  document.getElementById('modalDel').textContent='Save';
  document.getElementById('modalBg').classList.add('show');
 }
+function uploadFw(){
+ let f=document.getElementById('fwFile').files[0],h=document.getElementById('fwHint');
+ h.style.color='';
+ if(!f){h.textContent='Choose a firmware .bin file first.';return;}
+ if(!f.name.toLowerCase().endsWith('.bin')){h.textContent='The file must be a .bin (firmware.bin).';return;}
+ modalCb=()=>{
+  let fd=new FormData();fd.append('firmware',f,f.name);
+  let x=new XMLHttpRequest();x.open('POST','/api/update');
+  x.upload.onprogress=e=>{if(e.lengthComputable)h.textContent='Uploading... '+Math.round(e.loaded*100/e.total)+'%';};
+  x.onload=()=>{let d={};try{d=JSON.parse(x.responseText);}catch(e){}
+   if(x.status==200&&d.ok){h.textContent='Updated. The camera is restarting with the new firmware: this page stops working now.';h.style.color='#2ecc71';}
+   else{h.textContent='Update failed: '+(d.msg||('HTTP '+x.status))+'. The camera keeps its current firmware.';h.style.color='#e74c3c';}};
+  x.onerror=()=>{h.textContent='Connection lost during the upload. The camera keeps its current firmware.';h.style.color='#e74c3c';};
+  h.textContent='Uploading... 0%';x.send(fd);
+ };
+ document.getElementById('modalMsg').textContent='Install '+f.name+' ('+(f.size/1048576).toFixed(2)+' MB)? The camera restarts when it finishes. Don\'t power it off meanwhile.';
+ document.getElementById('modalDel').textContent='Install';
+ document.getElementById('modalBg').classList.add('show');
+}
 // Send the phone/PC wall-clock time (local time expressed as epoch seconds) so the camera can set its clock.
 fetch('/api/time',{method:'POST',body:new URLSearchParams({t:Math.floor(Date.now()/1000)-new Date().getTimezoneOffset()*60})}).catch(()=>{});
 load();
@@ -289,6 +317,9 @@ static void startMdns() {
   MDNS.end();
   if (MDNS.begin(WIFI_MDNS_HOST)) {
     MDNS.addService("http", "tcp", 80);
+    // Lets the Arduino IDE list the camera as a network port. ArduinoOTA's own
+    // responder is disabled (see startOta()) because this function restarts mDNS.
+    MDNS.enableArduino(OTA_PORT, false);
     Serial.printf("[WIFI] mDNS: http://%s.local\n", WIFI_MDNS_HOST);
   } else {
     Serial.println("[ERR] mDNS responder failed to start (use the IP)");
@@ -328,6 +359,208 @@ static void wifiRestartTask(void *) {
   }
   wifiRestartPending = false;
   vTaskDelete(nullptr);
+}
+
+// ================= FIRMWARE UPDATE (OTA) =================
+// Two ways in, both only while the WiFi Transfer screen is open:
+//  - the portal's "Firmware update" section uploads firmware.bin to /api/update;
+//  - PlatformIO / the Arduino IDE push it with espota (ArduinoOTA, UDP/TCP 3232),
+//    e.g. `pio run -e ili9488 -t upload --upload-port camera.local`.
+// Both write the inactive app slot through the Update library, which checks the
+// image before switching to it, so a failed or cut transfer keeps the old firmware.
+// There is no separate password: joining the camera's network is the access check
+// (set a WiFi password in the portal to restrict it).
+std::atomic<bool> otaActive{false};   // an update is being written: the screen can't be left
+
+static AsyncWebServerRequest *otaOwner = nullptr;  // portal upload that owns Update (async_tcp task only)
+static bool otaPortalOk = false;                   // the owner's upload was written and verified
+static String otaPortalErr;
+static int otaLastPct = -1;
+static bool otaArduinoStarted = false;             // ArduinoOTA got past Update.begin()
+static std::atomic<bool> otaTaskStop{false};
+static std::atomic<bool> otaTaskRunning{false};
+
+static const int OTA_BAR_X = 40, OTA_BAR_Y = 150, OTA_BAR_W = SCREEN_W - 80, OTA_BAR_H = 36;
+
+// Full progress screen. Short mutex timeouts: called from the async_tcp and OTA
+// tasks, which must not block for long (a skipped frame only delays the bar).
+static void otaDrawScreen(const char *title, uint16_t color, const char *msg, const char *foot) {
+  if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(500)) != pdTRUE) return;
+  tft.fillScreen(TFT_BLACK);
+  uiDrawHeader(title, color, false);
+  uiFont(&fonts::FreeSansBold12pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_WHITE);
+  tft.drawString(msg, SCREEN_W / 2, 110);
+  tft.drawRect(OTA_BAR_X - 3, OTA_BAR_Y - 3, OTA_BAR_W + 6, OTA_BAR_H + 6, TFT_WHITE);
+  uiFont(&fonts::FreeSans9pt7b);
+  tft.setTextColor(0x9CF3);
+  tft.drawString(foot, SCREEN_W / 2, 280);
+  uiResetFont();
+  xSemaphoreGive(spiMutex);
+}
+
+static void otaDrawProgress(int pct) {
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  if (pct == otaLastPct) return;
+  if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(100)) != pdTRUE) return;
+  otaLastPct = pct;
+  int w = OTA_BAR_W * pct / 100;
+  tft.fillRect(OTA_BAR_X, OTA_BAR_Y, w, OTA_BAR_H, TFT_GREEN);
+  tft.fillRect(OTA_BAR_X + w, OTA_BAR_Y, OTA_BAR_W - w, OTA_BAR_H, TFT_BLACK);
+  tft.fillRect(SCREEN_W / 2 - 60, 200, 120, 40, TFT_BLACK);
+  uiFont(&fonts::FreeSansBold18pt7b);
+  tft.setTextDatum(middle_center);
+  tft.setTextColor(TFT_WHITE);
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%d%%", pct);
+  tft.drawString(buf, SCREEN_W / 2, 220);
+  uiResetFont();
+  xSemaphoreGive(spiMutex);
+}
+
+static void otaStartScreen(const char *from) {
+  otaLastPct = -1;
+  otaDrawScreen("FIRMWARE UPDATE", TFT_ORANGE, from, "Don't power off the camera");
+  otaDrawProgress(0);
+}
+
+static void otaDoneScreen() {
+  otaDrawScreen("FIRMWARE UPDATE", TFT_GREEN, "Update OK, restarting...", "The camera starts on the viewfinder");
+}
+
+// Shows the error for a moment, then the pairing screen again. Its own task: the
+// callers (async_tcp, OTA task) must not sleep.
+static void otaRedrawPairingTask(void *) {
+  vTaskDelay(pdMS_TO_TICKS(2500));
+  if (appState == STATE_WIFI_MODE && !otaActive) drawWiFiQRScreen(WiFi.softAPIP());
+  vTaskDelete(nullptr);
+}
+
+// A failed update leaves the old firmware running and the WiFi screen usable.
+static void otaFailed(const char *why) {
+  Serial.printf("[OTA] Update failed: %s\n", why);
+  otaActive = false;
+  otaDrawScreen("UPDATE FAILED", TFT_RED, why, "The camera keeps its current firmware");
+  xTaskCreate(otaRedrawPairingTask, "otaRedraw", 4096, nullptr, 1, nullptr);
+}
+
+static void otaRebootTask(void *) {
+  vTaskDelay(pdMS_TO_TICKS(1500));  // let the HTTP response reach the browser
+  Serial.println("[OTA] Restarting into the new firmware");
+  Serial.flush();
+  ESP.restart();
+}
+
+// Portal upload (async_tcp task). Chunks of a multipart POST to /api/update.
+static void otaUploadChunk(AsyncWebServerRequest *request, const String &filename, size_t index,
+                           uint8_t *data, size_t len, bool final) {
+  if (index == 0) {
+    if (otaOwner || Update.isRunning()) {   // another update is writing the flash
+      otaPortalErr = "Another update is in progress";
+      return;
+    }
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+      otaPortalErr = String("Can't start: ") + Update.errorString();
+      return;
+    }
+    otaOwner = request;
+    otaPortalOk = false;
+    otaPortalErr = "";
+    otaActive = true;
+    Serial.printf("[OTA] Portal upload: %s (%u bytes with form data)\n", filename.c_str(),
+                  (unsigned)request->contentLength());
+    // A browser that goes away mid-upload never sends `final`: release the flash.
+    request->onDisconnect([request]() {
+      if (otaOwner == request) {
+        Update.abort();
+        otaOwner = nullptr;
+        otaFailed("Upload interrupted");
+      }
+    });
+    otaStartScreen("Receiving firmware from the portal");
+  }
+  if (otaOwner != request) return;
+
+  if (len && Update.write(data, len) != len) {
+    otaPortalErr = Update.errorString();
+    Update.abort();
+    otaOwner = nullptr;
+    otaFailed(otaPortalErr.c_str());
+    return;
+  }
+  size_t total = request->contentLength();
+  if (total) otaDrawProgress((int)((index + len) * 100 / total));
+
+  if (final) {
+    otaOwner = nullptr;
+    if (Update.end(true)) {   // verifies the image and makes it the boot partition
+      otaPortalOk = true;
+      Serial.printf("[OTA] Portal upload written: %u bytes\n", (unsigned)(index + len));
+    } else {
+      otaPortalErr = Update.errorString();
+      otaFailed(otaPortalErr.c_str());
+    }
+  }
+}
+
+// ArduinoOTA (espota) runs its whole transfer inside handle(), so it gets its own task.
+static void otaTask(void *) {
+  while (!otaTaskStop) {
+    ArduinoOTA.handle();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  otaTaskRunning = false;
+  vTaskDelete(nullptr);
+}
+
+static void startOta() {
+  ArduinoOTA.setHostname(WIFI_MDNS_HOST);
+  ArduinoOTA.setPort(OTA_PORT);
+  ArduinoOTA.setMdnsEnabled(false);   // startMdns() owns the responder and restarts it
+  ArduinoOTA.setRebootOnSuccess(true);
+  ArduinoOTA.onStart([]() {
+    otaArduinoStarted = true;
+    otaActive = true;
+    Serial.println("[OTA] Network upload started");
+    otaStartScreen("Receiving firmware over WiFi");
+  });
+  ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
+    if (total) otaDrawProgress((int)((uint64_t)done * 100 / total));
+  });
+  ArduinoOTA.onEnd([]() {
+    Serial.println("[OTA] Network upload written");
+    otaDoneScreen();
+  });
+  ArduinoOTA.onError([](ota_error_t err) {
+    // Errors before onStart (e.g. a portal update already owns the flash) leave
+    // the screen and otaActive to whoever owns them.
+    if (!otaArduinoStarted) {
+      Serial.printf("[OTA] Network upload refused (error %d)\n", (int)err);
+      return;
+    }
+    otaArduinoStarted = false;
+    otaFailed(err == OTA_RECEIVE_ERROR ? "Transfer interrupted"
+              : err == OTA_END_ERROR   ? "Invalid firmware image"
+                                       : "Network update error");
+  });
+  ArduinoOTA.begin();
+  otaTaskStop = false;
+  otaTaskRunning = true;
+  if (xTaskCreatePinnedToCore(otaTask, "ota", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
+    otaTaskRunning = false;
+    ArduinoOTA.end();
+    Serial.println("[ERR] Could not start the OTA task");
+    return;
+  }
+  Serial.printf("[OTA] Network updates on %s.local:%d\n", WIFI_MDNS_HOST, OTA_PORT);
+}
+
+static void stopOta() {
+  otaTaskStop = true;
+  for (int i = 0; i < 100 && otaTaskRunning; i++) vTaskDelay(pdMS_TO_TICKS(10));
+  ArduinoOTA.end();
 }
 
 // Shared validation for every `file=` parameter: root-level .jpg/.avi names only.
@@ -749,8 +982,25 @@ void startWiFiMode() {
     request->send(200, "application/json", "{\"ok\":true}");
   });
 
+  // Route: firmware update (multipart upload of firmware.bin). The upload handler
+  // writes the flash as chunks arrive; this one only reports the result.
+  webServer->on("/api/update", HTTP_POST,
+    [](AsyncWebServerRequest *request) {
+      if (otaPortalOk) {
+        otaPortalOk = false;
+        request->send(200, "application/json", "{\"ok\":true}");
+        otaDoneScreen();
+        if (xTaskCreate(otaRebootTask, "otaReboot", 3072, nullptr, 1, nullptr) != pdPASS) ESP.restart();
+        return;
+      }
+      String msg = otaPortalErr.length() ? otaPortalErr : String("No firmware received");
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"" + jsonEscape(msg) + "\"}");
+    },
+    otaUploadChunk);
+
   webServer->begin();
   Serial.println("[WIFI] Web server started on port 80.");
+  startOta();
 
   // Draw QR code + text credentials on TFT
   drawWiFiQRScreen(ip);
@@ -761,6 +1011,8 @@ void stopWiFiMode() {
   if (appState != STATE_WIFI_MODE) return;
 
   Serial.println("[WIFI] Exiting WiFi mode...");
+
+  stopOta();
 
   if (webServer) {
     webServer->end();

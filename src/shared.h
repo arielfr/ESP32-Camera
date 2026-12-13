@@ -134,6 +134,8 @@ static constexpr uint8_t FX_SOFTWARE[FX_COUNT] = {
 // mDNS host name: the portal is announced as http://<WIFI_MDNS_HOST>.local so the
 // pairing screen can show a friendly name instead of the AP's IP address.
 #define WIFI_MDNS_HOST "camera"
+// Network firmware updates (ArduinoOTA / espota), only while WiFi Transfer is open.
+#define OTA_PORT 3232
 
 // ================= DEBUG FLAGS =================
 // Set to 1 to enable Serial.printf for every InputEvent sent.
@@ -524,6 +526,9 @@ void startWiFiMode();
 void stopWiFiMode();
 void loadWiFiCredentials(String &ssid, String &pass);
 void resetWiFiCredentials();
+// A firmware update is being written (portal or network): the WiFi screen can't
+// be left until it finishes or fails (wifi_server.cpp).
+extern std::atomic<bool> otaActive;
 
 // Origin of the camera preview on the panel (for overlays drawn on top of it).
 inline int vfOriginX() { return VF_IMG_X; }

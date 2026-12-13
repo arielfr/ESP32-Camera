@@ -583,8 +583,8 @@ static void taskSDMonitor(void *pvParameters) {
         }
         xSemaphoreGive(spiMutex);
 
-        // SD state changed — update TFT bottom bar
-        if (wasMounted != globalSDState.isMounted) {
+        // SD state changed — update TFT bottom bar (not over the firmware update screen)
+        if (wasMounted != globalSDState.isMounted && !otaActive) {
           if (!globalSDState.isMounted) {
             Serial.println("[WIFI] SD card removed during WiFi mode.");
             if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(200))) {
@@ -805,6 +805,9 @@ static void handleNavEvent(const InputEvent &ev) {
       break;
 
     case STATE_WIFI_MODE:
+      // Leaving tears down the server and the OTA task: not while an update is
+      // writing the flash (it ends by restarting, or fails back to this screen).
+      if (otaActive) break;
       if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_ENC_LONG) {
         stopWiFiMode();
       }
