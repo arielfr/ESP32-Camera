@@ -4,6 +4,8 @@
 #include <ESPmDNS.h>
 #include <Update.h>
 #include <ArduinoOTA.h>
+#include <vector>
+#include "esp_task_wdt.h"
 
 // ================= WIFI FILE SERVER =================
 // WiFi server global — only used in this module.
@@ -62,6 +64,13 @@ summary{cursor:pointer;font-weight:600;color:#fff}
 .wifi-form input[type=text],.wifi-form input[type=password]{width:100%;padding:9px;margin-top:4px;border-radius:6px;border:1px solid #333;background:#111;color:#fff;font-size:.95em}
 .wifi-form .hint{font-size:.75em;color:#888;margin:8px 0}
 #status{text-align:center;color:#2ecc71;font-size:.85em;margin-bottom:12px;min-height:1.2em}
+.crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;font-size:.9em}
+.crumbs a{color:#5dade2;cursor:pointer;text-decoration:none}
+.crumbs span{color:#666}
+.fs-icon{width:32px;font-size:1.4em;text-align:center;flex-shrink:0;margin-right:6px}
+.fs-dir .file-name{color:#5dade2;cursor:pointer}
+.fs-hidden{opacity:.6}
+.fs-chk{margin-right:10px}
 </style>
 </head>
 <body>
@@ -71,8 +80,9 @@ summary{cursor:pointer;font-weight:600;color:#fff}
 <div class="tabs">
  <button class="tab active" id="tabPhotos" onclick="switchTab('photos')">&#128248; Photos <span class="badge" id="cntPhotos">0</span></button>
  <button class="tab" id="tabVideos" onclick="switchTab('videos')">&#127916; Videos <span class="badge" id="cntVideos">0</span></button>
+ <button class="tab" id="tabFiles" onclick="switchTab('files')">&#128193; Files</button>
 </div>
-<div class="toolbar">
+<div class="toolbar" id="mediaBar">
  <button class="btn btn-sel" id="btnSel" onclick="toggleSelectMode()">&#9745; Select</button>
  <button class="btn btn-grn" id="btnBatchDl" style="display:none" onclick="batchDownload()">&#11015; Download Selected (<span id="selCountDl">0</span>)</button>
  <button class="btn btn-purple" id="btnBatch" style="display:none" onclick="batchDelete()">&#128465; Delete Selected (<span id="selCount">0</span>)</button>
@@ -103,7 +113,108 @@ function switchTab(t){
  curTab=t;selectedFiles.clear();updateBatchBtn();
  document.getElementById('tabPhotos').className='tab'+(t==='photos'?' active':'');
  document.getElementById('tabVideos').className='tab'+(t==='videos'?' active':'');
- renderFiles();
+ document.getElementById('tabFiles').className='tab'+(t==='files'?' active':'');
+ document.getElementById('mediaBar').style.display=t==='files'?'none':'';
+ if(t==='files')fsLoad(fsPath);else renderFiles();
+}
+// ---- Files tab: the whole card, folder by folder ----
+let fsPath='/',fsEntries=[],fsSel=new Set(),fsMore=false,fsBusy=false;
+function fsJoin(p,n){return (p==='/'?'':p)+'/'+n;}
+function fsSize(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';}
+// The camera stores wall-clock time with no zone: show it as is (UTC formatting)
+function fsTime(t){if(!t||t<315532800)return '';return new Date(t*1000).toISOString().slice(0,16).replace('T',' ');}
+function fsIcon(e){if(e.d)return '\u{1F4C1}';let x=e.n.toLowerCase();return x.endsWith('.jpg')||x.endsWith('.jpeg')?'\u{1F5BC}':x.endsWith('.avi')?'\u{1F3AC}':'\u{1F4C4}';}
+function fsLoad(p){
+ let el=document.getElementById('list');el.innerHTML='<div class="empty">Loading...</div>';
+ fetch('/api/fs/list?path='+encodeURIComponent(p)).then(r=>r.json()).then(d=>{
+  if(d.error){el.innerHTML='';let e=document.createElement('div');e.className='err';e.textContent=d.error;el.appendChild(e);return;}
+  fsPath=d.path;fsEntries=d.entries;fsMore=d.more;fsSel.clear();
+  fsEntries.sort((a,b)=>(b.d-a.d)||a.n.localeCompare(b.n,undefined,{numeric:true,sensitivity:'base'}));
+  if(curTab==='files')fsRender();
+ }).catch(()=>{el.innerHTML='<div class="err">Connection error</div>';});
+}
+function fsRender(){
+ let el=document.getElementById('list');
+ let mk=(tag,cls,txt)=>{let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
+ let wrap=mk('div');
+ // Path: SD / folder / subfolder, each one clickable
+ let cr=mk('div','crumbs'),root=mk('a',null,'SD card');root.onclick=()=>fsLoad('/');cr.appendChild(root);
+ let acc='';fsPath.split('/').filter(x=>x).forEach(part=>{acc+='/'+part;let target=acc;cr.appendChild(mk('span',null,'/'));let a=mk('a',null,part);a.onclick=()=>fsLoad(target);cr.appendChild(a);});
+ wrap.appendChild(cr);
+ let tb=mk('div','toolbar');
+ if(fsPath!=='/'){let up=mk('button','btn btn-sel','\u2B06 Up');up.onclick=()=>fsLoad(fsPath.substring(0,fsPath.lastIndexOf('/'))||'/');tb.appendChild(up);}
+ let all=mk('button','btn btn-sel',fsSel.size&&fsSel.size===fsEntries.length?'\u2610 None':'\u2611 All');
+ all.onclick=()=>{if(fsSel.size===fsEntries.length)fsSel.clear();else fsEntries.forEach(e=>fsSel.add(e.n));fsRender();};
+ let del=mk('button','btn btn-danger','\u{1F5D1} Delete selected ('+fsSel.size+')');del.disabled=!fsSel.size||fsBusy;
+ del.onclick=()=>fsAskDelete(fsEntries.filter(e=>fsSel.has(e.n)));
+ let rf=mk('button','btn btn-dl','\u27F3');rf.onclick=()=>fsLoad(fsPath);
+ tb.append(all,del,rf);wrap.appendChild(tb);
+ if(!fsEntries.length)wrap.appendChild(mk('div','empty','Empty folder'));
+ fsEntries.forEach(e=>{
+  let row=mk('div','file'+(e.d?' fs-dir':'')+(e.n.startsWith('.')?' fs-hidden':'')+(fsSel.has(e.n)?' checked':''));
+  let cb=mk('input','fs-chk');cb.type='checkbox';cb.checked=fsSel.has(e.n);
+  cb.onchange=()=>{if(cb.checked)fsSel.add(e.n);else fsSel.delete(e.n);fsRender();};
+  let info=mk('div','file-info'),nm=mk('div','file-name',e.n);
+  info.append(nm,mk('div','file-size',(e.d?'Folder':fsSize(e.s))+(fsTime(e.t)?'   '+fsTime(e.t):'')));
+  if(e.d)nm.onclick=()=>fsLoad(fsJoin(fsPath,e.n));
+  let btns=mk('div','btns');
+  if(!e.d){let dl=mk('a','btn btn-dl','\u2B07');dl.download='';dl.href='/api/fs/download?path='+encodeURIComponent(fsJoin(fsPath,e.n));btns.appendChild(dl);}
+  let rm=mk('button','btn btn-del','\u{1F5D1}');rm.disabled=fsBusy;rm.onclick=()=>fsAskDelete([e]);btns.appendChild(rm);
+  row.append(cb,mk('div','fs-icon',fsIcon(e)),info,btns);
+  wrap.appendChild(row);
+ });
+ if(fsMore)wrap.appendChild(mk('div','empty','Only the first 1000 entries are shown'));
+ el.innerHTML='';el.appendChild(wrap);
+}
+async function fsJob(onTick){
+ while(true){
+  let j=await fetch('/api/fs/job').then(r=>r.json());
+  if(onTick)onTick(j);
+  if(!j.running)return j;
+  await new Promise(r=>setTimeout(r,400));
+ }
+}
+function fsStatus(txt,color){let s=document.getElementById('status');s.textContent=txt;s.style.color=color||'#2980b9';}
+// Folders are counted first, so the confirmation says what goes with them
+async function fsAskDelete(items){
+ if(!items.length||fsBusy)return;
+ fsBusy=true;fsRender();
+ let files=items.filter(e=>!e.d).length,dirs=items.filter(e=>e.d),inside=0,sub=0;
+ try{
+  for(const e of dirs){
+   fsStatus('Counting '+e.n+'...');
+   let r=await fetch('/api/fs/count',{method:'POST',body:new URLSearchParams({path:fsJoin(fsPath,e.n)})}).then(r=>r.json());
+   if(!r.ok)throw r.msg||'Busy';
+   let j=await fsJob();inside+=j.files;sub+=j.dirs;
+  }
+ }catch(err){fsStatus('Could not count: '+err,'#e74c3c');fsBusy=false;fsRender();return;}
+ fsStatus('');fsBusy=false;fsRender();
+ let parts=[];
+ if(files)parts.push(files+' file'+(files>1?'s':''));
+ if(dirs.length)parts.push(dirs.length+' folder'+(dirs.length>1?'s':'')+' with '+inside+' file'+(inside===1?'':'s')+(sub?' in '+sub+' subfolder'+(sub>1?'s':''):'')+' inside');
+ let what=items.length===1?('"'+items[0].n+'"'+(items[0].d?' ('+inside+' file'+(inside===1?'':'s')+' inside)':'')):parts.join(' and ');
+ modalCb=()=>fsDoDelete(items);
+ document.getElementById('modalMsg').textContent='Delete '+what+'? This cannot be undone.';
+ document.getElementById('modalDel').textContent='Delete';
+ document.getElementById('modalBg').classList.add('show');
+}
+async function fsDoDelete(items){
+ fsBusy=true;fsRender();
+ let ok=0,fail=0;
+ for(const e of items){
+  fsStatus('Deleting '+e.n+'...');
+  try{
+   let r=await fetch('/api/fs/delete',{method:'POST',body:new URLSearchParams({path:fsJoin(fsPath,e.n)})}).then(r=>r.json());
+   if(r.ok&&r.job){
+    let j=await fsJob(j=>fsStatus('Deleting '+e.n+': '+j.files+' files...'));
+    if(j.failed)fail++;else ok++;
+   }else if(r.ok)ok++;else fail++;
+  }catch(err){fail++;}
+ }
+ fsBusy=false;
+ fsStatus(fail?('Deleted '+ok+', '+fail+' failed'):('Deleted '+ok+' item'+(ok>1?'s':'')),fail?'#e74c3c':'#2ecc71');
+ setTimeout(()=>fsStatus(''),3000);
+ fsLoad(fsPath);load();
 }
 function toggleSelectMode(){
  selectMode=!selectMode;
@@ -171,7 +282,7 @@ function load(){
   allFiles=files;
   document.getElementById('cntPhotos').textContent=files.filter(f=>!f.isVideo).length;
   document.getElementById('cntVideos').textContent=files.filter(f=>f.isVideo).length;
-  renderFiles();
+  if(curTab!=='files')renderFiles();
  }).catch(()=>{document.getElementById('list').innerHTML='<div class="err">Connection error</div>';});
 }
 function confirmDel(name){
@@ -561,6 +672,169 @@ static void stopOta() {
   otaTaskStop = true;
   for (int i = 0; i < 100 && otaTaskRunning; i++) vTaskDelay(pdMS_TO_TICKS(10));
   ArduinoOTA.end();
+}
+
+// ================= FILES TAB (whole-card explorer) =================
+// Any path on the card: absolute, no "..", no "//", no backslash, quote or control
+// characters (it ends up in headers and JSON), at most 200 bytes. UTF-8 names
+// written by a computer are allowed. "/" itself only where it makes sense (listing).
+static bool validatePathParam(const String &raw, String &out, bool allowRoot) {
+  if (raw.length() == 0 || raw.length() > 200) return false;
+  String p = raw.startsWith("/") ? raw : "/" + raw;
+  for (size_t i = 0; i < p.length(); i++) {
+    uint8_t c = (uint8_t)p[i];
+    if (c < 0x20 || c == 0x7F || c == '\\' || c == '"') return false;
+  }
+  if (p.indexOf("..") >= 0 || p.indexOf("//") >= 0) return false;
+  while (p.length() > 1 && p.endsWith("/")) p.remove(p.length() - 1);
+  if (p == "/" && !allowRoot) return false;
+  out = p;
+  return true;
+}
+
+static bool hasJsonUnsafeChars(const String &s) {
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = (uint8_t)s[i];
+    if (c < 0x20 || c == 0x7F) return true;
+  }
+  return false;
+}
+
+// Folder count / delete runs in its own task: a big folder (e.g. /.thumbs with a
+// thumbnail per file) takes longer than the async_tcp task may block. One job at
+// a time; the page polls /api/fs/job.
+struct FsJob {
+  std::atomic<bool> running{false};
+  bool dry = false;                 // true = only count
+  char path[208] = "";
+  std::atomic<int> files{0}, dirs{0}, failed{0};
+};
+static FsJob fsJob;
+static const int FS_MAX_DEPTH = 16;
+
+// Yield the bus every few entries so the display, touch and downloads keep going.
+static void fsYield(int &n) {
+  if (++n % 32 == 0) {
+    xSemaphoreGive(spiMutex);
+    vTaskDelay(1);
+    xSemaphoreTake(spiMutex, portMAX_DELAY);
+  }
+}
+
+// Counts the files and folders under `dir` (one directory handle open at a time).
+static void fsCountTree(const String &dir, int depth) {
+  if (depth > FS_MAX_DEPTH) { fsJob.failed++; return; }
+  std::vector<String> subs;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    File d = SD.open(dir);
+    if (d && d.isDirectory()) {
+      int n = 0;
+      bool isDir = false;
+      String p = d.getNextFileName(&isDir);
+      while (p.length()) {
+        if (isDir) subs.push_back(p);
+        else fsJob.files++;
+        fsYield(n);
+        p = d.getNextFileName(&isDir);
+      }
+    }
+    if (d) d.close();
+    xSemaphoreGive(spiMutex);
+  }
+  for (const String &sub : subs) {
+    fsJob.dirs++;
+    fsCountTree(sub, depth + 1);
+  }
+}
+
+// Deletes everything under `dir`, then `dir` itself. Entries are read in batches
+// with the folder closed before deleting them; entries that could not be deleted
+// stay first in the folder, so the next batch skips that many.
+static bool fsDeleteTree(const String &dir, int depth) {
+  if (depth > FS_MAX_DEPTH) { fsJob.failed++; return false; }
+  int failedHere = 0;
+  while (true) {
+    std::vector<String> batch;
+    std::vector<bool> batchDir;
+    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      File d = SD.open(dir);
+      if (d && d.isDirectory()) {
+        bool isDir = false;
+        int skipped = 0;
+        String p = d.getNextFileName(&isDir);
+        while (p.length() && skipped < failedHere) { skipped++; p = d.getNextFileName(&isDir); }
+        while (p.length() && batch.size() < 32) {
+          batch.push_back(p);
+          batchDir.push_back(isDir);
+          p = d.getNextFileName(&isDir);
+        }
+      }
+      if (d) d.close();
+      xSemaphoreGive(spiMutex);
+    }
+    if (batch.empty()) break;
+    for (size_t i = 0; i < batch.size(); i++) {
+      if (batchDir[i]) {
+        if (!fsDeleteTree(batch[i], depth + 1)) failedHere++;
+        continue;
+      }
+      bool ok = false;
+      if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+        ok = SD.remove(batch[i]);
+        xSemaphoreGive(spiMutex);
+      }
+      if (ok) fsJob.files++;
+      else { fsJob.failed++; failedHere++; }
+      if (fsJob.files % 16 == 0) vTaskDelay(1);
+    }
+  }
+  bool ok = false;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    ok = SD.rmdir(dir);
+    xSemaphoreGive(spiMutex);
+  }
+  if (ok) fsJob.dirs++;
+  else fsJob.failed++;
+  return ok;
+}
+
+static void fsJobTask(void *) {
+  const String path = fsJob.path;
+  const uint32_t t0 = millis();
+  if (fsJob.dry) fsCountTree(path, 0);
+  else           fsDeleteTree(path, 0);
+  Serial.printf("[WIFI] %s %s: %d files, %d folders, %d failed (%lu ms)\n",
+                fsJob.dry ? "Counted" : "Deleted", path.c_str(), fsJob.files.load(),
+                fsJob.dirs.load(), fsJob.failed.load(), (unsigned long)(millis() - t0));
+  fsJob.running = false;
+  vTaskDelete(nullptr);
+}
+
+static bool fsStartJob(const String &path, bool dry) {
+  bool expected = false;
+  if (!fsJob.running.compare_exchange_strong(expected, true)) return false;
+  fsJob.dry = dry;
+  strlcpy(fsJob.path, path.c_str(), sizeof(fsJob.path));
+  fsJob.files = 0;
+  fsJob.dirs = 0;
+  fsJob.failed = 0;
+  if (xTaskCreatePinnedToCore(fsJobTask, "fsJob", 8192, nullptr, 1, nullptr, 0) != pdPASS) {
+    fsJob.running = false;
+    return false;
+  }
+  return true;
+}
+
+// Is `path` a folder? -1 = doesn't exist.
+static int fsIsDir(const String &path) {
+  int r = -1;
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    File f = SD.open(path);
+    if (f) r = f.isDirectory() ? 1 : 0;
+    if (f) f.close();
+    xSemaphoreGive(spiMutex);
+  }
+  return r;
 }
 
 // Shared validation for every `file=` parameter: root-level .jpg/.avi names only.
@@ -980,6 +1254,173 @@ void startWiFiMode() {
     Serial.printf("[WIFI] Clock set from browser: %04d-%02d-%02d %02d:%02d:%02d\n",
                   tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     request->send(200, "application/json", "{\"ok\":true}");
+  });
+
+  // ---- Files tab: browse the whole card ----
+  // List one folder: {"path":"/x","entries":[{"n":name,"d":isDir,"s":size,"t":mtime}],"more":bool}
+  webServer->on("/api/fs/list", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (!globalSDState.isMounted) {
+      request->send(503, "application/json", "{\"error\":\"SD card not mounted\"}");
+      return;
+    }
+    String path;
+    if (!validatePathParam(request->hasParam("path") ? request->getParam("path")->value() : "/", path, true)) {
+      request->send(400, "application/json", "{\"error\":\"Invalid path\"}");
+      return;
+    }
+    static const int MAX_ENTRIES = 1000;   // bounds the response (heap)
+    String json = "{\"path\":\"" + jsonEscape(path) + "\",\"entries\":[";
+    json.reserve(8192);
+    bool first = true, more = false, isDir = true;
+    int count = 0;
+    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      File d = SD.open(path);
+      isDir = d && d.isDirectory();
+      if (isDir) {
+        int n = 0;
+        File f = d.openNextFile();
+        while (f) {
+          if (count >= MAX_ENTRIES) { more = true; f.close(); break; }
+          String name = f.name();
+          int slash = name.lastIndexOf('/');
+          if (slash >= 0) name = name.substring(slash + 1);
+          if (name.length() && !hasJsonUnsafeChars(name)) {
+            if (!first) json += ",";
+            first = false;
+            json += "{\"n\":\"" + jsonEscape(name) + "\",\"d\":" + (f.isDirectory() ? "1" : "0");
+            json += ",\"s\":" + String((unsigned long)(f.isDirectory() ? 0 : f.size()));
+            json += ",\"t\":" + String((unsigned long)f.getLastWrite()) + "}";
+            count++;
+          }
+          f.close();
+          // A folder with thousands of entries (e.g. /.thumbs) takes seconds:
+          // keep async_tcp's task watchdog fed while this handler runs in it.
+          if (n % 32 == 31) esp_task_wdt_reset();
+          fsYield(n);
+          f = d.openNextFile();
+        }
+      }
+      if (d) d.close();
+      xSemaphoreGive(spiMutex);
+    }
+    if (!isDir) {
+      request->send(404, "application/json", "{\"error\":\"Folder not found\"}");
+      return;
+    }
+    json += String("],\"more\":") + (more ? "true" : "false") + "}";
+    request->send(200, "application/json", json);
+  });
+
+  // Download any file (same streaming as /api/download)
+  webServer->on("/api/fs/download", HTTP_GET, [](AsyncWebServerRequest *request) {
+    String path;
+    if (!request->hasParam("path") || !validatePathParam(request->getParam("path")->value(), path, false)) {
+      request->send(400, "text/plain", "Invalid path");
+      return;
+    }
+    if (!globalSDState.isMounted) {
+      request->send(503, "text/plain", "SD card not mounted");
+      return;
+    }
+    auto fp = std::make_shared<File>();
+    bool opened = false;
+    size_t fileSize = 0;
+    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      *fp = SD.open(path, FILE_READ);
+      opened = (bool)*fp && !fp->isDirectory();
+      if (opened) fileSize = fp->size();
+      else if (*fp) fp->close();
+      xSemaphoreGive(spiMutex);
+    }
+    if (!opened) {
+      request->send(404, "text/plain", "File not found");
+      return;
+    }
+    // ASCII-only name for the header (the browser keeps the extension)
+    String basename = path.substring(path.lastIndexOf('/') + 1);
+    for (size_t i = 0; i < basename.length(); i++)
+      if ((uint8_t)basename[i] > 0x7E) basename.setCharAt(i, '_');
+    AsyncWebServerResponse *response = request->beginChunkedResponse(
+      "application/octet-stream",
+      [fp](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
+        if (!*fp) return 0;
+        size_t bytesRead = 0;
+        if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+          bytesRead = fp->read(buffer, maxLen);
+          if (bytesRead == 0) fp->close();
+          xSemaphoreGive(spiMutex);
+        }
+        return bytesRead;
+      });
+    response->addHeader("Content-Disposition", "attachment; filename=\"" + basename + "\"");
+    response->addHeader("Content-Length", String(fileSize));
+    request->send(response);
+  });
+
+  // Delete a file now, or start deleting a folder with everything in it
+  // (poll /api/fs/job). "/" can't be deleted.
+  webServer->on("/api/fs/delete", HTTP_POST, [](AsyncWebServerRequest *request) {
+    String path;
+    if (!request->hasParam("path", true) || !validatePathParam(request->getParam("path", true)->value(), path, false)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid path\"}");
+      return;
+    }
+    if (!globalSDState.isMounted) {
+      request->send(503, "application/json", "{\"ok\":false,\"msg\":\"SD card not mounted\"}");
+      return;
+    }
+    if (fsJob.running) {
+      request->send(409, "application/json", "{\"ok\":false,\"msg\":\"A folder is still being processed\"}");
+      return;
+    }
+    const int dir = fsIsDir(path);
+    if (dir < 0) {
+      request->send(404, "application/json", "{\"ok\":false,\"msg\":\"Not found\"}");
+      return;
+    }
+    if (dir == 1) {
+      if (!fsStartJob(path, false)) {
+        request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Busy\"}");
+        return;
+      }
+      Serial.printf("[WIFI] Deleting folder %s\n", path.c_str());
+      request->send(200, "application/json", "{\"ok\":true,\"job\":true}");
+      return;
+    }
+    bool ok = false;
+    if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+      ok = SD.remove(path);
+      xSemaphoreGive(spiMutex);
+    }
+    if (ok) {
+      if (path.lastIndexOf('/') == 0) thumbRemoveFile(path.c_str());   // root photo/video: its thumbnail too
+      Serial.printf("[WIFI] Deleted: %s\n", path.c_str());
+      request->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      request->send(200, "application/json", "{\"ok\":false,\"msg\":\"Delete failed\"}");
+    }
+  });
+
+  // Count what a folder holds before confirming its deletion (poll /api/fs/job)
+  webServer->on("/api/fs/count", HTTP_POST, [](AsyncWebServerRequest *request) {
+    String path;
+    if (!request->hasParam("path", true) || !validatePathParam(request->getParam("path", true)->value(), path, false)) {
+      request->send(400, "application/json", "{\"ok\":false,\"msg\":\"Invalid path\"}");
+      return;
+    }
+    if (!globalSDState.isMounted || !fsStartJob(path, true)) {
+      request->send(409, "application/json", "{\"ok\":false,\"msg\":\"Busy or no SD card\"}");
+      return;
+    }
+    request->send(200, "application/json", "{\"ok\":true,\"job\":true}");
+  });
+
+  webServer->on("/api/fs/job", HTTP_GET, [](AsyncWebServerRequest *request) {
+    char buf[160];
+    snprintf(buf, sizeof(buf), "{\"running\":%s,\"dry\":%s,\"files\":%d,\"dirs\":%d,\"failed\":%d}",
+             fsJob.running ? "true" : "false", fsJob.dry ? "true" : "false",
+             fsJob.files.load(), fsJob.dirs.load(), fsJob.failed.load());
+    request->send(200, "application/json", buf);
   });
 
   // Route: firmware update (multipart upload of firmware.bin). The upload handler
