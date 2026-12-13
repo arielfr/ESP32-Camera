@@ -221,10 +221,12 @@ On first use, calibrate the touch panel: hold **MENU** for 3 s on the viewfinder
 
 ## Usage
 
-Every screen works with both the touch panel and the rotary encoder. Buttons are finger-sized. Encoder actions: **turn** = move / change, **click** = select / confirm, **long press** (> 0.5 s) = back.
+Every screen works with both the touch panel and the rotary encoder. Buttons are finger-sized.
+
+**Encoder:** turning moves a **focus** over the buttons of the screen, including the **<** back button; the focused button is outlined or filled in cyan. **Click** presses it. A button that holds a value (FX, a setting, a date field) enters edit mode on click: it turns yellow, turning changes the value and another click leaves it. **Long press** (> 0.5 s) is a shortcut for back on every screen. On lists (grids, settings, tiles) **<** sits between the last item and the first, so it can be reached from either end.
 
 ### General touch controls
-- **Back:** the **<** button at the top-left of every menu screen, or a **long press** (hold > 0.6 s) anywhere. In the main menu the back button is also an encoder stop (turn past the last tile).
+- **Back:** the **<** button at the top-left of every menu screen, or a **long press** (hold > 0.6 s) anywhere.
 - **Swipe** left / right: previous / next page or photo. Swipe up / down scrolls the settings list.
 - **Touch calibration:** see Installation & Setup. Calibration is stored in NVS.
 - The **shutter button** (physical) exits any menu or gallery screen immediately (emergency exit to the viewfinder); a long press there exits and starts recording.
@@ -235,8 +237,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - Below the preview: **GRID** toggles a rule-of-thirds overlay, **TMR** cycles the self-timer (Off, 3, 5, 10 s; it shows "TMR" when off and the seconds when on), **DATE** toggles the date stamp (see below) and the last button cycles the image effect (it shows "FX: None" when off and the effect name when on). Sensor effects: None, Neg, Gray, Sepia. Software effects: Vignette, Grain, Pixel, Old (sepia + vignette + grain), Scanlines, Light Leak and GB Camera (1-bit ordered dither). Effects apply to the preview and photos; videos are always recorded without them. A photo with a software effect takes ~3–8 s more to save (it is decoded, processed and re-encoded) and is several times bigger (up to ~500 KB). All four are remembered. Their tap zones reach a little into the bottom of the preview.
 - **Date stamp (DATE):** burns the date into the bottom-right corner of each photo, like 90s film cameras: orange slanted 7-segment digits with a soft glow, as month, day and two-digit year (`11 29 '26`), or day first with **Settings → Date Format** (`29 11 '26`). The preview shows it where it will appear. It needs the clock to be set (DS3231, **Settings → Date & Time** or the portal): until then the preview shows `-- -- '--` and photos are saved without it. Like a software effect, the photo is decoded, stamped and re-encoded, so it takes ~3–5 s more to save and is bigger. Timelapse photos are never stamped.
 - Touching the rest of the preview does nothing, so photos are never taken by accident.
-- **Encoder turn** = next / previous image effect (like FX).
-- **Encoder click** = MENU button = open the main menu.
+- **Encoder:** turning moves the focus over **GRID**, **TMR**, **DATE**, **FX** and **MENU** (the shutter has its own button). Click presses the focused one. On **FX**, click enters edit mode (yellow): turn to change the effect, click again to leave. The focus starts on MENU, so a click opens the menu.
 - **Hold MENU for 3 s** = start touch calibration.
 
 ### Taking a Photo
@@ -265,15 +266,15 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 
 ### Gallery (Photos & Videos)
 - **Gallery** opens a selector with two large tiles: **Photos** and **Videos**.
-- **Grid (4×3 thumbnails per page):** tap a thumbnail to open it. **Prev / Next** buttons (or a horizontal swipe) change page; the footer shows "page / pages". With the encoder, turning moves the cursor and rolls over to the next / previous page; click opens the item.
-- **Photo view:** header shows "n / N", the photo is scaled below it, and the footer shows file name and size. Tap the left / right side or swipe for previous / next (encoder: turn). **Delete** in the header (encoder: click) opens the confirmation. **<** or long press returns to the grid.
+- **Grid (4×3 thumbnails per page):** tap a thumbnail to open it. **Prev / Next** buttons (or a horizontal swipe) change page; the footer shows "page / pages". With the encoder, turning moves the cursor and rolls over to the next / previous page; click opens the item. Turning past the last item or before the first one moves the focus to **<**.
+- **Photo view:** header shows "n / N", the photo is scaled below it, and the footer shows file name and size. Tap the left / right side or swipe for previous / next (encoder: turn). **Delete** in the header (encoder: click) opens the confirmation. **<** or long press returns to the grid; with the encoder, turning back past the first photo moves the focus to **<** (click it to return).
 - **Video view:** same layout, with a play button on the thumbnail. Tap the centre (encoder: click) to play. **Delete** in the header deletes the video (touch only; the encoder click plays).
-- **Video playback:** silent (the audio is in the file but is not played on the device), for a quick review; watch it on a phone or computer for full quality. It plays at real speed: frames that cannot be decoded in time are skipped (about 4 of the 10 frames per second are shown). The right column shows time and frame counter, a pause / play button and **STOP**. Tap elsewhere or click the encoder to pause / resume; **STOP**, **<** or long press stops and returns to the video view.
-- **Delete confirmation:** large **Cancel** and **Delete** buttons (encoder: turn to choose, click to confirm, long press cancels). After deleting you return to the grid.
+- **Video playback:** silent (the audio is in the file but is not played on the device), for a quick review; watch it on a phone or computer for full quality. It plays at real speed: frames that cannot be decoded in time are skipped (about 4 of the 10 frames per second are shown). The right column shows time and frame counter, a pause / play button and **STOP**. Tap elsewhere to pause / resume; **STOP**, **<** or long press stops and returns to the video view. Encoder: turn moves the focus between pause / play and **STOP**, click presses it.
+- **Delete confirmation:** large **Cancel** and **Delete** buttons (encoder: turn to choose **Cancel**, **Delete** or **<**, click to confirm, long press cancels). After deleting you return to the grid.
 - Thumbnails are cached on the SD card in a hidden `/.thumbs` folder (about 13 KB per file, rebuilt automatically, safe to delete) so the grid opens quickly.
 
 ### Camera Settings
-- Select **Settings** from the main menu. The list shows 4 rows at a time; use the **▲ / ▼** buttons or swipe up / down to scroll a page (encoder: turn).
+- Select **Settings** from the main menu. The list shows 4 rows at a time; use the **▲ / ▼** buttons or swipe up / down to scroll a page (encoder: turn; past the last row or before the first one the focus goes to **<**, and a click there saves and returns to the menu).
 - **Tap a row** (encoder: click) to edit it. The row turns yellow with large **−** / **+** buttons (encoder: turn). **OK** in the header, a tap on the row name, or an encoder click confirms and saves to NVS. **<** or a long press cancels the edit and restores the saved value.
 - Leaving the list with **<** or a long press (when not editing) saves and returns to the main menu.
 - The 17 settings, in screen order: Brightness, Contrast, Saturation, AE Level, White Balance, H Mirror, V Flip, Photo Quality, TL Interval, Rec Limit, Date & Time, Date Format, Reset Counter, Slide Interval, Reset WiFi, Screen Flip, Touch Calib (Effect and Self Timer are the FX and TMR buttons of the viewfinder)
@@ -281,7 +282,7 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - **TL Interval:** 5, 10, 15, 30 s, 1, 2, 5, 10 min. **Rec Limit:** off, 30 s, 1, 2, 5, 10, 15 min (even when off, a recording stops by itself at ~15 min, when the AVI index tables are full). **Slide Interval:** 3, 5, 10 s.
 - **Reset Counter:** resets the photo and video file counters in NVS to 0, with a two-step confirm (No / YES). Afterwards a warning screen reminds you to back up your files via WiFi and delete them from the SD card before capturing new ones (the camera skips existing filenames automatically, but the gallery order will be wrong until the SD is clean).
 - **Reset WiFi:** restores the default network (`ESP32-Camera`, open), with the same No / YES confirm.
-- **Date & Time:** the row shows the current date and time ("Not set" if it was never set). Tap it (encoder: click) to open the editor: day / month / year and hour : minute. Tap a field and use **−** / **+**, then **OK** in the header to save (seconds start at 0). With the encoder: turn to change the field, click to go to the next one, and click on Minute to save. **<**, a long press or the shutter cancels. The time is saved in the DS3231; without the module it lasts until power-off.
+- **Date & Time:** the row shows the current date and time ("Not set" if it was never set). Tap it (encoder: click) to open the editor: day / month / year and hour : minute. Tap a field and use **−** / **+**, then **OK** in the header to save (seconds start at 0). With the encoder: turn moves the focus over the fields, **OK** and **<**; click on a field to edit it (turn changes it, click again to leave), click **OK** to save or **<** to cancel. **<**, a long press or the shutter cancels. The time is saved in the DS3231; without the module it lasts until power-off.
 - **Date Format:** order of the date stamp: **MM DD** (month first, `11 29 '26`, the default, like 90s cameras) or **DD MM** (day first, `29 11 '26`). The year always goes last, as two digits.
 - **Screen Flip:** turns the whole display 180 degrees, for a panel mounted upside down in the case. **On** by default, as the case mounts it. It changes when you confirm it (OK or encoder click), and the touch turns with it, so the calibration stays valid either way.
 - **Touch Calib:** starts the four-point calibration immediately. Cancel with a long encoder press; it also times out after 20 s without a touch.
@@ -296,12 +297,12 @@ Every screen works with both the touch panel and the rotary encoder. Buttons are
 - Select **Timelapse** from the main menu (requires SD card)
 - The camera switches to HD mode and captures a photo at each configured interval
 - The screen shows the countdown to the next capture, photo count, interval and elapsed time, with **Pause / Resume** and **Stop** buttons
-- Encoder click = pause / resume; encoder long press, **Stop**, **<** or the shutter button stops and **returns to the main menu**
+- Encoder: turn moves the focus over **Pause**, **Stop** and **<**, click presses it; long press, **Stop**, **<** or the shutter button stops and **returns to the main menu**
 
 ### Slideshow Mode
 - Select **Slideshow** from the main menu (requires SD card with at least one photo)
 - Photos cycle full-screen at the configured interval (Settings → Slide Interval: 3 / 5 / 10 s); the top-right shows "n / N" and the footer the file name
-- **Tap or encoder click** = pause / resume (a pause icon appears). **Swipe** left / right = next / previous photo
+- **Tap or encoder click** = pause / resume (a pause icon appears). **Swipe** left / right or **encoder turn** = next / previous photo. Turning back past the first photo shows **<** with the focus (click = exit; turning forward hides it again)
 - **<** or encoder long press = exit to the main menu
 - **Shutter short press** = exit to the viewfinder; **shutter long press** = exit and start recording
 

@@ -223,7 +223,8 @@ void drawSettingsMenu() {
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader("SETTINGS", TFT_ORANGE, true);
+    const bool back = navBackFocused();
+    uiDrawHeader("SETTINGS", TFT_ORANGE, true, back);
     if (settingsEditing) uiDrawHeaderAction("OK", 0x0400);  // dark green
 
     const int top = settingsScrollTop();
@@ -231,7 +232,7 @@ void drawSettingsMenu() {
       const int row = top + v;
       const int i = settingId(row);           // names / values are indexed by id
       const UiRect r = settingsRowRect(v);
-      const bool selected = (row == settingsIndex);
+      const bool selected = !back && (row == settingsIndex);
       const bool editing = selected && settingsEditing;
       const int cy = r.y + r.h / 2;
 
@@ -318,11 +319,17 @@ static void clockStep(int v[CLOCK_FIELDS], int f, int dir) {
   v[0] = min(v[0], clockDaysInMonth(v[2], v[1]));
 }
 
-static void clockDrawFields(const int v[CLOCK_FIELDS], int sel) {
+// Encoder stops after the fields: OK (save) and the back button (cancel).
+static constexpr int CLOCK_STOP_OK = CLOCK_FIELDS, CLOCK_STOP_BACK = CLOCK_FIELDS + 1;
+static constexpr int CLOCK_STOPS = CLOCK_FIELDS + 2;
+
+// sel = field / stop with the focus; editing = the encoder changes that field
+// (yellow), otherwise the focus is cyan.
+static void clockDrawFields(const int v[CLOCK_FIELDS], int sel, bool editing) {
   for (int f = 0; f < CLOCK_FIELDS; f++) {
     const UiRect r = clockFieldRect(f);
     const bool s = (f == sel);
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, s ? TFT_YELLOW : 0x2104);
+    tft.fillRoundRect(r.x, r.y, r.w, r.h, 10, s ? (editing ? TFT_YELLOW : TFT_CYAN) : 0x2104);
     if (!s) tft.drawRoundRect(r.x, r.y, r.w, r.h, 10, 0x7BEF);
     tft.setTextDatum(top_center);
     tft.setTextColor(s ? TFT_BLACK : 0x9CF3);
@@ -342,14 +349,16 @@ static void clockDrawFields(const int v[CLOCK_FIELDS], int sel) {
   uiFont(&fonts::FreeSansBold18pt7b);
   tft.drawString(":", (h.x + h.w + m.x) / 2, h.y + h.h / 2 + 10);
   uiResetFont();
+  // Header buttons as encoder stops
+  uiDrawBackButton(sel == CLOCK_STOP_BACK);
+  uiDrawHeaderAction("OK", 0x0400, sel == CLOCK_STOP_OK);   // dark green, like the settings editor
 }
 
-static void clockDrawScreen(const int v[CLOCK_FIELDS], int sel) {
+static void clockDrawScreen(const int v[CLOCK_FIELDS], int sel, bool editing) {
   tft.fillScreen(TFT_BLACK);
   uiDrawHeader("DATE & TIME", TFT_ORANGE, true);
-  uiDrawHeaderAction("OK", 0x0400);   // dark green, like the settings editor
-  clockDrawFields(v, sel);
-  uiDrawInfoLine(rtcPresent() ? "Turn: change   Click: next field   Click on Minute: save"
+  clockDrawFields(v, sel, editing);
+  uiDrawInfoLine(rtcPresent() ? "Turn: move   Click: change a field / OK / back"
                               : "No RTC module found: the time is lost at power-off",
                  CLOCK_INFO_Y);
   uiDrawSmallButton(CLOCK_MINUS_BTN, "-", 0x2104, TFT_WHITE);
@@ -360,8 +369,9 @@ bool runClockEditor() {
   int v[CLOCK_FIELDS];
   clockInitFields(v);
   int sel = 0;
+  bool editing = false;
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-    clockDrawScreen(v, sel);
+    clockDrawScreen(v, sel, editing);
     xSemaphoreGive(spiMutex);
   }
   { InputEvent e; while (xQueueReceive(inputEventQueue, &e, 0) == pdTRUE) {} }
@@ -380,17 +390,27 @@ bool runClockEditor() {
     InputEvent ev;
     if (xQueueReceive(inputEventQueue, &ev, pdMS_TO_TICKS(20)) != pdTRUE) continue;
 
+    // Encoder: turn moves the focus over the fields, OK and <; click on a field
+    // edits it (turn = value, click = done), on OK saves, on < cancels.
+    // Touch: tap a field, then - / +; OK saves, < cancels.
     int step = 0;
     bool done = false;
     switch (ev.type) {
-      case INPUT_ENC_CW:  step = 1;  break;
-      case INPUT_ENC_CCW: step = -1; break;
+      case INPUT_ENC_CW:
+      case INPUT_ENC_CCW: {
+        const int dir = (ev.type == INPUT_ENC_CW) ? 1 : -1;
+        if (editing) step = dir;
+        else sel = (sel + dir + CLOCK_STOPS) % CLOCK_STOPS;
+        break;
+      }
       case INPUT_ENC_CLICK:
-        if (sel == CLOCK_FIELDS - 1) { save = true; done = true; }
-        else sel++;
+        if (sel == CLOCK_STOP_OK)        { save = true; done = true; }
+        else if (sel == CLOCK_STOP_BACK) done = true;
+        else editing = !editing;
         break;
       case INPUT_ENC_LONG: done = true; break;   // also a long touch: cancel
       case INPUT_TOUCH_TAP:
+        editing = false;
         if (UI_BACK_HIT.contains(ev.x, ev.y))        done = true;
         else if (UI_ACTION_HIT.contains(ev.x, ev.y)) { save = true; done = true; }
         else if (CLOCK_MINUS_BTN.contains(ev.x, ev.y)) step = -1;
@@ -403,9 +423,9 @@ bool runClockEditor() {
       default: break;
     }
     if (done) break;
-    if (step) clockStep(v, sel, step);
+    if (step && sel < CLOCK_FIELDS) clockStep(v, sel, step);
     if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
-      clockDrawFields(v, sel);
+      clockDrawFields(v, sel, editing);
       xSemaphoreGive(spiMutex);
     }
   }

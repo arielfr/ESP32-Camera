@@ -24,15 +24,25 @@ void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backS
   tft.setTextColor(color);
   tft.drawString(title, SCREEN_W / 2, UI_HEADER_H / 2);
 
-  if (backButton) {
-    const UiRect &b = UI_BACK_BTN;
-    tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, backSelected ? TFT_CYAN : 0x2104);
-    tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, backSelected ? TFT_WHITE : 0x7BEF);
-    // Left-pointing chevron
-    int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-    tft.fillTriangle(cx - 12, cy, cx + 8, cy - 14, cx + 8, cy + 14, backSelected ? TFT_BLACK : TFT_WHITE);
-  }
+  if (backButton) uiDrawBackButton(backSelected);
   uiResetFont();
+}
+
+// The header's back button alone (also drawn over full-screen photos, e.g. the
+// slideshow). selected = it has the encoder focus.
+void uiDrawBackButton(bool selected) {
+  const UiRect &b = UI_BACK_BTN;
+  tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, selected ? TFT_CYAN : 0x2104);
+  tft.drawRoundRect(b.x, b.y, b.w, b.h, 10, selected ? TFT_WHITE : 0x7BEF);
+  // Left-pointing chevron
+  int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  tft.fillTriangle(cx - 12, cy, cx + 8, cy - 14, cx + 8, cy + 14, selected ? TFT_BLACK : TFT_WHITE);
+}
+
+// Encoder focus marker: a 3 px ring just outside r (color = the background to erase it).
+void uiDrawFocusRing(const UiRect &r, uint16_t color) {
+  for (int k = 1; k <= 3; k++)
+    tft.drawRoundRect(r.x - k, r.y - k, r.w + 2 * k, r.h + 2 * k, 8 + k, color);
 }
 
 // A labelled tile. selected = filled with the accent colour (the encoder cursor),
@@ -59,9 +69,10 @@ void uiDrawTile(const UiRect &r, const char *label, const char *label2,
   uiResetFont();
 }
 
-void uiDrawHeaderAction(const char *label, uint16_t color) {
+void uiDrawHeaderAction(const char *label, uint16_t color, bool focused) {
   const UiRect &b = UI_ACTION_BTN;
   tft.fillRoundRect(b.x, b.y, b.w, b.h, 10, color);
+  if (focused) for (int k = 0; k < 3; k++) tft.drawRoundRect(b.x + k, b.y + k, b.w - 2 * k, b.h - 2 * k, 10 - k, TFT_CYAN);
   uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(TFT_WHITE);

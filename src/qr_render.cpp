@@ -103,7 +103,7 @@ void drawWiFiQRScreen(IPAddress ip) {
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader("WIFI TRANSFER", TFT_CYAN, true);
+    uiDrawHeader("WIFI TRANSFER", TFT_CYAN, true, true);   // the only button: it has the encoder focus
     tft.drawFastVLine(COL_W, UI_HEADER_H + 8, SCREEN_H - UI_HEADER_H - 16, 0x2104);
 
     const int c1 = COL_W / 2, c2 = COL_W + COL_W / 2;

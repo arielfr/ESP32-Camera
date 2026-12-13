@@ -23,6 +23,7 @@ static const DRAM_ATTR int8_t ENC_TABLE[16] = {
 LGFX tft;
 SemaphoreHandle_t spiMutex;
 volatile AppState appState = STATE_IDLE;
+volatile int navBackState = -1;   // see navBackFocused() in shared.h
 EventGroupHandle_t appEvents;
 QueueHandle_t inputEventQueue = NULL;
 SDStatus globalSDState = {false, false, "NO CARD"};
@@ -305,6 +306,12 @@ static std::atomic<int> lastPhotoQuality{-1};
 static constexpr uint32_t VIDEO_EST_BPS = 10 * 1024 * TARGET_FPS + AUDIO_SAMPLE_RATE * 2 + 1024;
 static std::atomic<uint32_t> lastVideoBps{0};
 static bool vfPanelRec = false;                // recording state the column was drawn for (taskDisplay)
+// Encoder focus on the viewfinder: turn moves it over the bottom-bar buttons and
+// MENU (not the shutter, which has its own button), click presses the button.
+// FX is a value: click enters edit (turn = effect), click again leaves it.
+enum { VF_FOCUS_GRID, VF_FOCUS_TIMER, VF_FOCUS_DATE, VF_FOCUS_FX, VF_FOCUS_MENU, VF_FOCUS_COUNT };
+static std::atomic<int> vfFocus{VF_FOCUS_MENU};   // MENU first: a click opens the menu, as before
+static std::atomic<bool> vfFxEditing{false};
 
 // Camera screens: preview + button column.
 // DEBUG_PERF accumulators (written by taskCapture / taskDisplay, printed 1 Hz;
@@ -329,9 +336,12 @@ static void drawVfSidePanel(bool recording) {
   if (recording) tft.fillRoundRect(cx - 22, cy - 22, 44, 44, 6, TFT_RED);
   else           tft.fillCircle(cx, cy, r - 11, 0xC618);
 
-  // MENU (inactive while recording)
+  // MENU (inactive while recording); a cyan border when it has the encoder focus
+  const bool menuFocus = !recording && vfFocus == VF_FOCUS_MENU;
   tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? TFT_BLACK : 0x2104);
-  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, recording ? 0x2104 : 0x7BEF);
+  for (int k = 0; k < (menuFocus ? 3 : 1); k++)
+    tft.drawRoundRect(x0 + 10 + k, VF_MENU_Y + k, VF_PANEL_W - 20 - 2 * k, VF_MENU_H - 2 * k, 10 - k,
+                      menuFocus ? TFT_CYAN : (recording ? 0x2104 : 0x7BEF));
   tft.setTextDatum(middle_center);
   tft.setTextSize(3);
   tft.setTextColor(recording ? 0x4208 : TFT_WHITE);
@@ -343,23 +353,30 @@ static void drawVfSidePanel(bool recording) {
 // Caller holds spiMutex.
 static void drawVfBottomBar() {
   tft.fillRect(VF_IMG_X, VF_BOT_BAND_Y, UI_W, SCREEN_H - VF_BOT_BAND_Y, TFT_BLACK);
-  auto button = [](const UiRect &r, const char *label, bool active) {
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, active ? 0x0400 : 0x2104);   // dark green when on
+  // Encoder focus: cyan ring; FX being edited: yellow button
+  const int focus = vfFocus;
+  const bool fxEdit = vfFxEditing;
+  auto button = [focus](const UiRect &r, const char *label, bool active, int id, bool editing = false) {
+    tft.fillRoundRect(r.x, r.y, r.w, r.h, 8, editing ? TFT_YELLOW : (active ? 0x0400 : 0x2104));   // dark green when on
     tft.drawRoundRect(r.x, r.y, r.w, r.h, 8, active ? TFT_GREEN : 0x7BEF);
+    if (focus == id) {
+      for (int k = 1; k <= 2; k++)
+        tft.drawRoundRect(r.x - k, r.y - k, r.w + 2 * k, r.h + 2 * k, 8 + k, editing ? TFT_YELLOW : TFT_CYAN);
+    }
     tft.setTextDatum(middle_center);
     tft.setTextSize(2);
-    tft.setTextColor(TFT_WHITE);
+    tft.setTextColor(editing ? TFT_BLACK : TFT_WHITE);
     tft.drawString(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
   };
-  button(VF_GRID_BTN, "GRID", vfGridOn);
+  button(VF_GRID_BTN, "GRID", vfGridOn, VF_FOCUS_GRID);
   // Off: what the button is ("TMR", "FX: None"); on: just the value ("5s", "Sepia")
   char tmr[12];
   if (camSettings.selftimer_seconds > 0) snprintf(tmr, sizeof(tmr), "%ds", camSettings.selftimer_seconds);
   else                                   snprintf(tmr, sizeof(tmr), "TMR");
-  button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0);
-  button(VF_DATE_BTN, "DATE", dateStampOn);
+  button(VF_TIMER_BTN, tmr, camSettings.selftimer_seconds > 0, VF_FOCUS_TIMER);
+  button(VF_DATE_BTN, "DATE", dateStampOn, VF_FOCUS_DATE);
   const int fxi = constrain(camSettings.special_effect, 0, FX_COUNT - 1);
-  button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE);
+  button(VF_FX_BTN, fxi == FX_NONE ? "FX: None" : FX_NAMES[fxi], fxi != FX_NONE, VF_FOCUS_FX, fxEdit);
   tft.setTextDatum(top_left);
 }
 
@@ -548,6 +565,7 @@ void showTFTMessage(const char *msg, uint16_t color, int durationMs) {
 // frees gallery memory, reinits camera and clears the screen.
 void emergencyExitToIdle() {
   Serial.println("[MENU] Emergency exit -> IDLE");
+  navBackState = -1;   // no encoder focus left on a back button for next time
   if (settingsEditing) {
     loadCameraSettings();
     settingsEditing = false;
@@ -718,16 +736,138 @@ static uint32_t readSdClusterBytes(uint64_t totalBytes) {
 // ================= NAVIGATION STATE MACHINE =================
 // Handles one encoder-style event (CW/CCW/CLICK/LONG) for the current menu state.
 // Runs only in taskInput; touch gestures reach it through translateTouch().
-static void handleNavEvent(const InputEvent &ev) {
+//
+// Touch emits the encoder event that does what the tapped button does (e.g. a
+// swipe = CW = next photo). The physical encoder instead moves a focus over the
+// buttons (see ENCODER FOCUS in shared.h), so the two are told apart by navTouch.
+static bool navTouch = false;   // the event comes from translateTouch, not the encoder
+
+static void navRedraw() {
+  galleryNeedsRedraw = true;
+  if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+}
+
+static void navSetBack(bool on) { navBackState = on ? (int)appState : -1; }
+
+// Encoder turn over `count` list items plus the header back button, which sits
+// between the last item and the first (reachable from either end).
+static void navListStep(bool cw, int &sel, int count) {
+  if (navBackFocused()) {
+    navSetBack(false);
+    sel = cw ? 0 : count - 1;
+  } else if (cw ? sel >= count - 1 : sel <= 0) {
+    navSetBack(true);
+  } else {
+    sel += cw ? 1 : -1;
+  }
+}
+
+// Screens whose back is "long press": a click on the focused back button is one.
+static bool navBackIsLong(AppState s) {
+  return s == STATE_GALLERY_TYPE || s == STATE_GALLERY_PHOTOS || s == STATE_GALLERY_VIDEOS ||
+         s == STATE_GALLERY_PHOTO_VIEW || s == STATE_GALLERY_VIDEO_VIEW ||
+         s == STATE_DELETE_CONFIRM || (s == STATE_SETTINGS && !settingsEditing);
+}
+
+// Grids: the back button sits between the last cell and the first. Returns true
+// when this turn moved the focus to or from it (the normal cell step otherwise).
+static bool navGridBackStep(bool cw) {
+  if (navBackFocused()) {
+    navSetBack(false);
+    const int oldPage = gridPage;
+    galleryIndex = cw ? 0 : galleryFileCount - 1;
+    gridPage = galleryIndex / GRID_ITEMS_PER_PAGE;
+    if (gridPage != oldPage) navRedraw();   // new page: full redraw
+    else gridRefreshFocus();                // header + cursor only
+    return true;
+  }
+  if (cw ? galleryIndex >= galleryFileCount - 1 : galleryIndex <= 0) {
+    navSetBack(true);
+    gridRefreshFocus();
+    return true;
+  }
+  return false;
+}
+
+// Photo / video view: turning still changes the photo; turning back past the
+// first one moves the focus to <, and turning forward from there leaves it.
+static bool navMediaBackStep(const InputEvent &ev) {
+  if (ev.type == INPUT_ENC_CW && navBackFocused()) {
+    navSetBack(false);
+    mediaRefreshHeader();
+    return true;
+  }
+  if (ev.type == INPUT_ENC_CCW && (navBackFocused() || galleryIndex == 0)) {
+    if (!navBackFocused()) {
+      navSetBack(true);
+      mediaRefreshHeader();
+    }
+    return true;
+  }
+  return false;
+}
+
+static void handleNavEvent(const InputEvent &evIn) {
+  InputEvent ev = evIn;
+  if (navTouch) {
+    navSetBack(false);   // a tap acts directly; the encoder focus starts over
+  } else if (ev.type == INPUT_ENC_CLICK && navBackFocused() && navBackIsLong(appState)) {
+    navSetBack(false);
+    ev.type = INPUT_ENC_LONG;
+  }
+  // Going back (long press) leaves this screen: don't bring the focus back with it
+  if (ev.type == INPUT_ENC_LONG) navSetBack(false);
+
   switch (appState) {
     case STATE_IDLE:
-      if (ev.type == INPUT_ENC_CLICK) {
-        // Menu is always accessible regardless of SD state.
-        // SD checks happen per-item (Gallery, WiFi) inside STATE_MENU_MAIN.
-        menuMainSelection = 0;
-        enterMenuMain();
-      } else if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-        vfCycleEffect(ev.type == INPUT_ENC_CW ? 1 : -1);   // same as the FX button
+      if (navTouch) {
+        if (vfFxEditing) {   // a tap ends an FX edit started with the encoder
+          vfFxEditing = false;
+          vfBarDirty = true;
+        }
+        if (ev.type == INPUT_ENC_CLICK) {
+          // Menu is always accessible regardless of SD state.
+          // SD checks happen per-item (Gallery, WiFi) inside STATE_MENU_MAIN.
+          menuMainSelection = 0;
+          enterMenuMain();
+        } else if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+          vfCycleEffect(ev.type == INPUT_ENC_CW ? 1 : -1);   // the FX button
+        }
+        break;
+      }
+      if (vfFxEditing) {
+        // Editing FX: turn = effect, click (or long press) = done
+        if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+          vfCycleEffect(ev.type == INPUT_ENC_CW ? 1 : -1);
+        } else if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_ENC_LONG) {
+          vfFxEditing = false;
+          vfBarDirty = true;
+          if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+        }
+        break;
+      }
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        const int old = vfFocus;
+        const int dir = (ev.type == INPUT_ENC_CW) ? 1 : -1;
+        vfFocus = (old + dir + VF_FOCUS_COUNT) % VF_FOCUS_COUNT;
+        vfBarDirty = true;
+        if (old == VF_FOCUS_MENU || vfFocus == VF_FOCUS_MENU) vfPanelDirty = true;   // MENU's border
+        if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+      } else if (ev.type == INPUT_ENC_CLICK) {
+        switch (vfFocus.load()) {
+          case VF_FOCUS_GRID:  vfToggleGrid(); break;
+          case VF_FOCUS_TIMER: vfCycleTimer(); break;
+          case VF_FOCUS_DATE:  vfToggleDateStamp(); break;
+          case VF_FOCUS_FX:
+            vfFxEditing = true;
+            vfBarDirty = true;
+            if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
+            break;
+          default:
+            menuMainSelection = 0;
+            enterMenuMain();
+            break;
+        }
       }
       break;
 
@@ -816,7 +956,8 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_GALLERY_TYPE:
       if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-        galleryTypeSelection = 1 - galleryTypeSelection;
+        if (navTouch) galleryTypeSelection = 1 - galleryTypeSelection;
+        else navListStep(ev.type == INPUT_ENC_CW, galleryTypeSelection, 2);   // Photos, Videos, <
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CLICK) {
@@ -842,7 +983,10 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_GALLERY_PHOTOS: {
       // Grid view: cursor moves between cells, page changes trigger full redraw
-      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+      if (!navTouch && (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) &&
+          navGridBackStep(ev.type == INPUT_ENC_CW)) {
+        // the back button took or gave the focus (handled)
+      } else if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
         int oldIdx = galleryIndex;
         int oldPage = gridPage;
         if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
@@ -878,8 +1022,11 @@ static void handleNavEvent(const InputEvent &ev) {
     }
 
     case STATE_GALLERY_PHOTO_VIEW:
-      // Detail view: CW/CCW = prev/next, CLICK = delete, LONG = back to grid
-      if (ev.type == INPUT_ENC_CW) {
+      // Detail view: CW/CCW = prev/next, CLICK = delete, LONG = back to grid.
+      // Encoder: turning back past the first photo puts the focus on <.
+      if (!navTouch && navMediaBackStep(ev)) {
+        // handled
+      } else if (ev.type == INPUT_ENC_CW) {
         if (galleryIndex < galleryFileCount - 1) {
           galleryIndex++;
           galleryNeedsRedraw = true;
@@ -907,7 +1054,10 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_GALLERY_VIDEOS: {
       // Video grid view
-      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+      if (!navTouch && (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) &&
+          navGridBackStep(ev.type == INPUT_ENC_CW)) {
+        // the back button took or gave the focus (handled)
+      } else if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
         int oldIdx = galleryIndex;
         int oldPage = gridPage;
         if (ev.type == INPUT_ENC_CW && galleryIndex < galleryFileCount - 1) {
@@ -942,7 +1092,9 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_GALLERY_VIDEO_VIEW:
       // Video detail view: CW/CCW = prev/next, CLICK = play, LONG = back to grid
-      if (ev.type == INPUT_ENC_CW) {
+      if (!navTouch && navMediaBackStep(ev)) {
+        // handled
+      } else if (ev.type == INPUT_ENC_CW) {
         if (galleryIndex < galleryFileCount - 1) {
           galleryIndex++;
           galleryNeedsRedraw = true;
@@ -968,7 +1120,8 @@ static void handleNavEvent(const InputEvent &ev) {
 
     case STATE_DELETE_CONFIRM:
       if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
-        deleteSelection = 1 - deleteSelection;
+        if (navTouch) deleteSelection = 1 - deleteSelection;
+        else navListStep(ev.type == INPUT_ENC_CW, deleteSelection, 2);   // Cancel, Delete, <
         galleryNeedsRedraw = true;
         if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
       } else if (ev.type == INPUT_ENC_CLICK) {
@@ -1013,8 +1166,12 @@ static void handleNavEvent(const InputEvent &ev) {
       // settingsIndex is the row on screen; sid is the setting it shows.
       const int sid = settingId(settingsIndex);
       if (!settingsEditing) {
-        // Browsing mode: CW/CCW move highlight, CLICK enters edit
-        if (ev.type == INPUT_ENC_CW) {
+        // Browsing mode: CW/CCW move highlight, CLICK enters edit.
+        // Encoder: the back button is one more stop, between the last row and the first.
+        if (!navTouch && (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW)) {
+          navListStep(ev.type == INPUT_ENC_CW, settingsIndex, SETTINGS_COUNT);
+          navRedraw();
+        } else if (ev.type == INPUT_ENC_CW) {
           settingsIndex = (settingsIndex + 1) % SETTINGS_COUNT;
           galleryNeedsRedraw = true;
           if (taskDisplayHandle) xTaskNotifyGive(taskDisplayHandle);
@@ -1376,19 +1533,26 @@ static void taskInput(void *pvParameters) {
           // screen) and run the "Touch Calib" row, as if navigated by hand.
           if (appState == STATE_IDLE) {
             InputEvent click = { INPUT_ENC_CLICK, 0, 0 };
+            navTouch = true;                       // direct presses, not encoder focus
             handleNavEvent(click);                 // IDLE -> main menu
             menuMainSelection = 2;
             handleNavEvent(click);                 // menu -> Settings
             settingsIndex = settingRow(SET_ID_TOUCH_CAL);
             handleNavEvent(click);                 // Touch Calib row -> calibrate
+            navTouch = false;
           }
           continue;
         }
         if (ev.type == INPUT_TOUCH_TAP || ev.type == INPUT_TOUCH_SWIPE) {
           // Touch: map the gesture onto the equivalent encoder events for this screen.
+          // Any touch drops the encoder focus on a back button (some taps, like
+          // the grid page buttons, act without going through handleNavEvent).
+          navBackState = -1;
           InputEvent tev[3];
           int n = translateTouch(ev, tev, 3);
+          navTouch = true;
           for (int k = 0; k < n; k++) handleNavEvent(tev[k]);
+          navTouch = false;
           continue;
         }
         if (ev.type != INPUT_ENC_CW && ev.type != INPUT_ENC_CCW &&
@@ -2346,9 +2510,11 @@ void deinitMicrophone() {
 // Exit via: ENC_LONG, shutter button (appState changed externally by taskInput),
 // or SD card removal.
 // ---- Timelapse screen (480x320). Caller holds spiMutex for both. ----
-static void drawTimelapseButtons(bool paused) {
-  uiDrawTile(TL_PAUSE_BTN, paused ? "Resume" : "Pause", "", TFT_YELLOW, false);
-  uiDrawTile(TL_STOP_BTN, "Stop", "", TFT_RED, false);
+// focus: encoder focus, 0 = Pause, 1 = Stop, 2 = header back (also stops).
+static void drawTimelapseButtons(bool paused, int focus) {
+  uiDrawBackButton(focus == 2);
+  uiDrawTile(TL_PAUSE_BTN, paused ? "Resume" : "Pause", "", TFT_YELLOW, focus == 0);
+  uiDrawTile(TL_STOP_BTN, "Stop", "", TFT_RED, focus == 1);
 }
 
 // Status, big countdown (remaining < 0 = none), counters and last save result.
@@ -2408,24 +2574,32 @@ static void runTimelapse() {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
     uiDrawHeader("TIMELAPSE", TFT_CYAN, true);
-    drawTimelapseButtons(false);
+    drawTimelapseButtons(false, 0);
     xSemaphoreGive(spiMutex);
   }
   char lastMsg[32] = "";
   uint16_t lastMsgColor = TFT_GREEN;
 
+  int tlFocus = 0;   // encoder focus: 0 Pause, 1 Stop, 2 back (a click = the old click)
   while (appState == STATE_TIMELAPSE && !tlStopped) {
-    // ── Input: click / Pause = pause-resume; long press, Stop or back = stop ──
+    // ── Input: Pause = pause-resume; long press, Stop or back = stop.
+    // Encoder: turn moves the focus over Pause / Stop / <, click presses it. ──
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
       bool tap = (ev.type == INPUT_TOUCH_TAP);
-      if (ev.type == INPUT_ENC_LONG ||
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        tlFocus = (tlFocus + (ev.type == INPUT_ENC_CW ? 1 : 2)) % 3;
+        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
+          drawTimelapseButtons(paused, tlFocus);
+          xSemaphoreGive(spiMutex);
+        }
+      } else if (ev.type == INPUT_ENC_LONG || (ev.type == INPUT_ENC_CLICK && tlFocus != 0) ||
           (tap && (TL_STOP_BTN.contains(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y)))) {
         tlStopped = true;
       } else if (ev.type == INPUT_ENC_CLICK || (tap && TL_PAUSE_BTN.contains(ev.x, ev.y))) {
         paused = !paused;
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          drawTimelapseButtons(paused);
+          drawTimelapseButtons(paused, tlFocus);
           if (paused) drawTimelapseStatus("PAUSED", TFT_YELLOW, -1, captureCount, interval,
                                           (millis() - startTime) / 1000, lastMsg, lastMsgColor);
           xSemaphoreGive(spiMutex);

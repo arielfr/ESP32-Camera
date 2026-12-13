@@ -345,7 +345,7 @@ static void drawGrid(bool isVideo) {
   // Chrome first, so the screen responds at once; thumbnails fill in after
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader(isVideo ? "VIDEOS" : "PHOTOS", TFT_CYAN, true);
+    uiDrawHeader(isVideo ? "VIDEOS" : "PHOTOS", TFT_CYAN, true, navBackFocused());
     uiDrawPageButton(GRID_PREV_BTN, false, gridPage > 0);
     uiDrawPageButton(GRID_NEXT_BTN, true, gridPage < totalPages - 1);
     char pg[16];
@@ -369,10 +369,23 @@ static void drawGrid(bool isVideo) {
   Serial.printf("[GAL] Grid page %d: %d thumbnails in %lu ms\n",
                 gridPage + 1, cells, (unsigned long)(millis() - t0));
 
-  // Draw cursor on current selection
+  // Draw cursor on current selection (not while the encoder focus is on <)
   int localIdx = galleryIndex - pageStart;
-  if (localIdx >= 0 && localIdx < GRID_ITEMS_PER_PAGE) {
+  if (!navBackFocused() && localIdx >= 0 && localIdx < GRID_ITEMS_PER_PAGE) {
     drawGridCursor(localIdx % GRID_COLS, localIdx / GRID_COLS, TFT_CYAN);
+  }
+}
+
+// Encoder focus moved between < and a cell of the same page: header and cursor only.
+void gridRefreshFocus() {
+  const bool back = navBackFocused();
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    uiDrawBackButton(back);
+    xSemaphoreGive(spiMutex);
+  }
+  const int localIdx = galleryIndex - gridPage * GRID_ITEMS_PER_PAGE;
+  if (localIdx >= 0 && localIdx < GRID_ITEMS_PER_PAGE) {
+    drawGridCursor(localIdx % GRID_COLS, localIdx / GRID_COLS, back ? TFT_BLACK : TFT_CYAN);
   }
 }
 
@@ -383,9 +396,10 @@ void drawVideoGrid() { drawGrid(true); }
 void drawGalleryTypeMenu() {
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader("GALLERY", TFT_CYAN, true);
-    uiDrawTile(GAL_TYPE_PHOTOS, "Photos", "", TFT_CYAN, galleryTypeSelection == 0);
-    uiDrawTile(GAL_TYPE_VIDEOS, "Videos", "", TFT_MAGENTA, galleryTypeSelection == 1);
+    const bool back = navBackFocused();
+    uiDrawHeader("GALLERY", TFT_CYAN, true, back);
+    uiDrawTile(GAL_TYPE_PHOTOS, "Photos", "", TFT_CYAN, !back && galleryTypeSelection == 0);
+    uiDrawTile(GAL_TYPE_VIDEOS, "Videos", "", TFT_MAGENTA, !back && galleryTypeSelection == 1);
     xSemaphoreGive(spiMutex);
   }
 }
@@ -414,7 +428,7 @@ static void formatSize(char *out, size_t n, size_t bytes) {
 static void drawMediaChrome(const char *filePath, size_t bytes) {
   char title[24];
   snprintf(title, sizeof(title), "%d / %d", galleryIndex + 1, galleryFileCount);
-  uiDrawHeader(title, TFT_WHITE, true);
+  uiDrawHeader(title, TFT_WHITE, true, navBackFocused());
   uiDrawHeaderAction("Delete", TFT_RED);
   if (galleryIndex > 0)                    uiDrawSideArrow(28, MEDIA_CY, false);
   if (galleryIndex < galleryFileCount - 1) uiDrawSideArrow(SCREEN_W - 28, MEDIA_CY, true);
@@ -424,6 +438,17 @@ static void drawMediaChrome(const char *filePath, size_t bytes) {
   formatSize(sz, sizeof(sz), bytes);
   snprintf(info, sizeof(info), "%s   %s", name, sz);
   uiDrawInfoLine(info, SCREEN_H - 9);
+}
+
+// Encoder focus moved to / from <: redraw the header only (the photo stays).
+void mediaRefreshHeader() {
+  char title[24];
+  snprintf(title, sizeof(title), "%d / %d", galleryIndex + 1, galleryFileCount);
+  if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
+    uiDrawHeader(title, TFT_WHITE, true, navBackFocused());
+    uiDrawHeaderAction("Delete", TFT_RED);
+    xSemaphoreGive(spiMutex);
+  }
 }
 
 // Single photo: 1280x720 JPEG scaled to 435x245 below the header.
@@ -622,7 +647,8 @@ void drawDeleteConfirm() {
 
   if (xSemaphoreTake(spiMutex, portMAX_DELAY)) {
     tft.fillScreen(TFT_BLACK);
-    uiDrawHeader("DELETE?", TFT_RED, true);
+    const bool back = navBackFocused();
+    uiDrawHeader("DELETE?", TFT_RED, true, back);
 
     const char *name = path;
     if (name[0] == '/') name++;
@@ -633,8 +659,8 @@ void drawDeleteConfirm() {
     uiResetFont();
     uiDrawInfoLine("This cannot be undone", 124);
 
-    uiDrawTile(DEL_CANCEL_BTN, "Cancel", "", TFT_GREEN, deleteSelection == 0);
-    uiDrawTile(DEL_DELETE_BTN, "Delete", "", TFT_RED, deleteSelection == 1);
+    uiDrawTile(DEL_CANCEL_BTN, "Cancel", "", TFT_GREEN, !back && deleteSelection == 0);
+    uiDrawTile(DEL_DELETE_BTN, "Delete", "", TFT_RED, !back && deleteSelection == 1);
     xSemaphoreGive(spiMutex);
   }
 }
@@ -662,8 +688,9 @@ static void drawPlayerStatus(int frameNum, uint32_t frameTimeMs) {
   uiResetFont();
 }
 
-// Pause/play button (shutter position) and STOP (MENU position). Caller holds spiMutex.
-static void drawPlayerColumn(bool paused, int frameNum) {
+// Pause/play button (shutter position) and STOP (MENU position). focus = encoder
+// focus: 0 = pause/play, 1 = STOP (cyan ring). Caller holds spiMutex.
+static void drawPlayerColumn(bool paused, int frameNum, int focus = 0) {
   const int x0 = VF_PANEL_X, cx = VF_PANEL_CX, cy = VF_SHUTTER_CY, r = VF_SHUTTER_R;
   tft.fillRect(x0, 90, VF_PANEL_W, SCREEN_H - 90, TFT_BLACK);
   tft.drawFastVLine(x0, 0, SCREEN_H, 0x2104);
@@ -675,8 +702,11 @@ static void drawPlayerColumn(bool paused, int frameNum) {
     tft.fillRect(cx - 18, cy - 20, 12, 40, TFT_WHITE);
     tft.fillRect(cx + 6, cy - 20, 12, 40, TFT_WHITE);
   }
+  if (focus == 0) for (int k = 3; k <= 5; k++) tft.drawCircle(cx, cy, r + k, TFT_CYAN);
   tft.fillRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, 0x2104);
-  tft.drawRoundRect(x0 + 10, VF_MENU_Y, VF_PANEL_W - 20, VF_MENU_H, 10, TFT_RED);
+  for (int k = 0; k < (focus == 1 ? 3 : 1); k++)
+    tft.drawRoundRect(x0 + 10 + k, VF_MENU_Y + k, VF_PANEL_W - 20 - 2 * k, VF_MENU_H - 2 * k, 10 - k,
+                      focus == 1 ? TFT_CYAN : TFT_RED);
   uiFont(&fonts::FreeSansBold12pt7b);
   tft.setTextDatum(middle_center);
   tft.setTextColor(TFT_RED);
@@ -768,20 +798,28 @@ void playVideoOnTFT() {
   uint32_t clockStart = 0, pauseStart = 0;
   int videoIdx = 0, skipped = 0;
 
+  int plFocus = 0;   // encoder focus: 0 = pause/play, 1 = STOP
   while (!stopped && appState == STATE_VIDEO_PLAYING) {
-    // Input: click / tap = pause-resume; long press, STOP or back = stop
+    // Input: tap = pause-resume; long press, STOP or back = stop.
+    // Encoder: turn moves the focus between pause/play and STOP, click presses it.
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
       bool stopTap = (ev.type == INPUT_TOUCH_TAP) &&
                      (vfMenuHit(ev.x, ev.y) || UI_BACK_HIT.contains(ev.x, ev.y));
-      if (ev.type == INPUT_ENC_LONG || stopTap) {
+      if (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW) {
+        plFocus = 1 - plFocus;
+        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
+          drawPlayerColumn(paused, videoIdx, plFocus);
+          xSemaphoreGive(spiMutex);
+        }
+      } else if (ev.type == INPUT_ENC_LONG || stopTap || (ev.type == INPUT_ENC_CLICK && plFocus == 1)) {
         stopped = true;
       } else if (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP) {
         paused = !paused;
         if (paused) pauseStart = millis();
         else if (clockStart) clockStart += millis() - pauseStart;   // the clock stops while paused
         if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
-          drawPlayerColumn(paused, videoIdx);
+          drawPlayerColumn(paused, videoIdx, plFocus);
           xSemaphoreGive(spiMutex);
         }
       }
@@ -954,20 +992,43 @@ void runSlideshow() {
   }
   vTaskDelay(pdMS_TO_TICKS(800));
 
+  bool backFocus = false;   // encoder focus on < (drawn over the photo, slideshow paused)
   while (appState == STATE_SLIDESHOW) {
-    // Input: click / tap = pause-resume; swipe = next / previous now;
-    // long press or the back button = exit.
+    // Input: click / tap = pause-resume; swipe or encoder turn = next / previous
+    // now; long press or the back button = exit. Encoder: turning back past the
+    // first photo shows < with the focus (click = exit); turning forward leaves it.
     InputEvent ev;
     while (xQueueReceive(inputEventQueue, &ev, 0) == pdTRUE) {
       bool backTap = (ev.type == INPUT_TOUCH_TAP) && UI_BACK_HIT.contains(ev.x, ev.y);
-      if (ev.type == INPUT_TOUCH_SWIPE && (ev.x == SWIPE_LEFT || ev.x == SWIPE_RIGHT)) {
-        int step = (ev.x == SWIPE_LEFT) ? 1 : -1;
+      const bool turn = (ev.type == INPUT_ENC_CW || ev.type == INPUT_ENC_CCW);
+      if (backFocus && !backTap && (ev.type == INPUT_TOUCH_TAP || ev.type == INPUT_TOUCH_SWIPE)) {
+        backFocus = false;             // touch: drop the encoder focus, show the photo again
+        galleryIndex = shownIndex;
+        paused = false;
+        lastAdvance = 0;
+      } else if (turn && backFocus) {
+        if (ev.type == INPUT_ENC_CW) {
+          backFocus = false;
+          galleryIndex = shownIndex;   // redraw the photo without the button
+          paused = false;
+          lastAdvance = 0;
+        }
+      } else if (ev.type == INPUT_ENC_CCW && shownIndex == 0) {
+        backFocus = true;
+        paused = true;
+        if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
+          uiDrawBackButton(true);
+          xSemaphoreGive(spiMutex);
+        }
+      } else if (turn || (ev.type == INPUT_TOUCH_SWIPE && (ev.x == SWIPE_LEFT || ev.x == SWIPE_RIGHT))) {
+        int step = (ev.type == INPUT_ENC_CW || (ev.type == INPUT_TOUCH_SWIPE && ev.x == SWIPE_LEFT)) ? 1 : -1;
         const int n = galleryFileCount;   // 0 if the shutter freed the list
         if (n <= 0) continue;
         galleryIndex = (shownIndex + step + n) % n;
         paused = false;
         lastAdvance = 0;       // show it now
-      } else if (!backTap && (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP)) {
+      } else if (!backTap && !(backFocus && ev.type == INPUT_ENC_CLICK) &&
+                 (ev.type == INPUT_ENC_CLICK || ev.type == INPUT_TOUCH_TAP)) {
         paused = !paused;
         if (paused) {
           if (xSemaphoreTake(spiMutex, pdMS_TO_TICKS(50))) {
@@ -982,8 +1043,8 @@ void runSlideshow() {
           galleryIndex = shownIndex;  // redraw the same photo without the pause icon
           lastAdvance = 0;
         }
-      } else if (ev.type == INPUT_ENC_LONG || backTap) {
-        Serial.println("[SLIDE] ENC_LONG: exiting slideshow.");
+      } else if (ev.type == INPUT_ENC_LONG || backTap || (backFocus && ev.type == INPUT_ENC_CLICK)) {
+        Serial.println("[SLIDE] Back: exiting slideshow.");
         if (appStateTransition(STATE_SLIDESHOW, STATE_MENU_MAIN)) {
           freeGalleryFiles();
           galleryNeedsRedraw = true;

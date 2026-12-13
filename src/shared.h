@@ -550,7 +550,18 @@ inline void uiFont(const lgfx::IFont *f) { tft.setFont(f); tft.setTextSize(1); }
 // backSelected: the encoder cursor is on the back button (drawn highlighted)
 void uiDrawHeader(const char *title, uint16_t color, bool backButton, bool backSelected = false);
 void uiDrawTile(const UiRect &r, const char *label, const char *label2, uint16_t accent, bool selected);
-void uiDrawHeaderAction(const char *label, uint16_t color);  // UI_ACTION_BTN
+void uiDrawHeaderAction(const char *label, uint16_t color, bool focused = false);  // UI_ACTION_BTN
+void uiDrawBackButton(bool selected);                         // UI_BACK_BTN alone
+void uiDrawFocusRing(const UiRect &r, uint16_t color = TFT_CYAN);  // encoder focus marker
+
+// ================= ENCODER FOCUS =================
+// The physical encoder moves a focus over every button of a screen: turn = next /
+// previous button, click = press it, long press = back (shortcut). Touch keeps
+// pressing buttons directly. On screens whose items are a list (grids, settings,
+// tiles), the header back button is one more stop: navBackState holds the state
+// whose back button has the focus (-1: none), so a state change drops it.
+extern volatile int navBackState;
+inline bool navBackFocused() { return navBackState == (int)appState; }
 void uiDrawPageButton(const UiRect &r, bool next, bool enabled);
 void uiDrawSideArrow(int cx, int cy, bool right);           // prev/next hint over media
 void uiDrawInfoLine(const char *text, int cy);              // small grey centred text
@@ -614,6 +625,8 @@ void drawDeleteConfirm();
 void playVideoOnTFT();
 void drawGridCursor(int col, int row, uint16_t color);
 void clearGridCursor(int col, int row);
+void gridRefreshFocus();      // grid: redraw the header back button and the cell cursor
+void mediaRefreshHeader();    // photo / video view: redraw the header (back focus)
 void drawGalleryStatus(const char *msg, uint16_t color);  // takes spiMutex
 
 // Gallery thumbnails (gallery.cpp), saved on the SD card in /.thumbs.
