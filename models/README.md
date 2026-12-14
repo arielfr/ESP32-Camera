@@ -16,6 +16,7 @@ Los modelos de la carcasa original (pantalla de 2", ST7789) se quitaron el 2026-
 | [`shutter_cap.stl`](shutter_cap.stl) | Capuchón del disparador: botón redondo de Ø11,5 × 5,4 que sale por la tapa de arriba, con dos pernitos abajo que se pegan al disco (`part="cap"`). Se imprime con la cara de arriba sobre la cama; puede ir en otro color. | Sin imprimir |
 | [`shutter_disc.stl`](shutter_disc.stl) | Disco del capuchón (`part="disc"`): Ø15 × 1, con dos agujeros para los pernitos. Va adentro, sobre el pulsador, y no deja que el botón se salga. | Sin imprimir |
 | [`lens_trim.stl`](lens_trim.stl) | Aro moleteado alrededor del lente: se pega en la cara del frente, alrededor del redondel del soporte (`part="trim"`). Ø34 × 2,2. | Sin imprimir |
+| [`support_bar.scad`](support_bar.scad) / [`support_bar.stl`](support_bar.stl) | Barra que cruza la caja de la pared de abajo a la de arriba, pegada en los dos extremos, para sostener la placa perforada con la XIAO soldada (las esquinas del frente no la sujetan firme). 56,64 × 6 × 2 (largo = alto interior 56,94 − 0,3 de juego), cantos achaflanados 0,6. `bar_w` (≥ 5) y `bar_t` son parámetros. | Sin imprimir |
 | [`encoder_knob.stl`](encoder_knob.stl) | Perilla moleteada del encoder, con pollera que tapa la tuerca (`part="knob"`). Ø24 × 10,3: sobresale 11 de la tapa. Se imprime boca abajo (la cara de arriba sobre la cama). | Sin imprimir |
 | [`case_common.scad`](case_common.scad) | Contorno y pared compartidos (140 × 60,9, esquinas de R6 y borde redondeado de R2 en las dos caras, pared 2,0), posición de la pantalla y de los tornillos de la caja, y pestaña de encastre. Lo incluyen las dos piezas para que siempre coincidan. No genera STL. | — |
 
@@ -57,6 +58,10 @@ openscad -D 'part="knob"' -o models/encoder_knob.stl models/camera_front.scad
 
 ```bash
 openscad --backend=Manifold -D 'part="trim"' -o models/lens_trim.stl models/camera_front.scad
+```
+
+```bash
+openscad -o models/support_bar.stl models/support_bar.scad
 ```
 
 Con `-D 'part="assembly"'` se ve el frente con el soporte, el capuchón, la perilla y el aro puestos (solo para mirar, no para imprimir).
